@@ -1,0 +1,22 @@
+:root { color-scheme: dark; }
+html, body {
+  margin: 0; padding: 0; width: 100%; height: 100%;
+  background: #000; overflow: hidden; overscroll-behavior: none;
+  -webkit-user-select: none; user-select: none; -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent; touch-action: none;
+  font: 15px/1.4 -apple-system, system-ui, sans-serif; color: #ddd;
+}
+#screen { position: fixed; inset: 0; width: 100vw; height: 100vh; display: block; background: #000; }
+.status { position: fixed; pointer-events: none; text-align: center; transition: opacity .2s; }
+.status.center { inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 24px; }
+.status.center .status-title { font-size: 22px; font-weight: 600; color: #fff; }
+.status.center .status-detail { margin-top: 10px; max-width: 640px; color: #aaa; white-space: pre-line; }
+.status.badge { top: max(10px, env(safe-area-inset-top)); right: 12px; padding: 6px 12px; border-radius: 14px;
+  background: rgba(30, 30, 30, .85); color: #fc6; font-size: 13px; }
+.status.badge .status-detail { display: none; }
+.status.hidden { opacity: 0; }
+.status a { color: #6af; pointer-events: auto; }
+.hud { position: fixed; left: 10px; top: max(10px, env(safe-area-inset-top)); margin: 0; padding: 8px 10px;
+  background: rgba(0, 0, 0, .72); color: #9f9; font: 12px/1.35 ui-monospace, Menlo, monospace; border-radius: 6px;
+  pointer-events: none; white-space: pre; }
+.hud.hidden { display: none; }

@@ -1,0 +1,51 @@
+// Cross-platform development server: same host runtime, but capturing a synthetic test pattern with
+// libx264/libx265 instead of ddagrab. Used for the automated end-to-end test and for working on the web client
+// without Windows.
+using IpadDisplay.Core;
+using IpadDisplay.Core.Capture;
+using IpadDisplay.Core.Config;
+using IpadDisplay.Core.Media;
+
+string? Arg(string name) { var i = Array.IndexOf(args, name); return i >= 0 && i + 1 < args.Length ? args[i + 1] : null; }
+
+var paths = new AppPaths(Arg("--data") ?? Path.Combine(Path.GetTempPath(), "ipad-display-dev"));
+var options = HostOptions.LoadOrCreate(paths.ConfigFile, Console.Error.WriteLine);
+if (Arg("--http") is { } http) options.HttpPort = int.Parse(http);
+if (Arg("--https") is { } https) options.HttpsPort = int.Parse(https);
+if (Arg("--codec") is { } codec) options.Codec = codec;
+if (Arg("--idle") is { } idle) options.IdleStopSeconds = int.Parse(idle);
+options.Normalize();
+
+var source = new TestPatternSource(Arg("--size") ?? "1280x720", int.Parse(Arg("--fps") ?? "30"), Arg("--pattern") ?? "moving");
+await using var rt = new HostRuntime(new HostRuntimeSettings
+{
+    Paths = paths,
+    Options = options,
+    Source = source,
+    EchoLogToConsole = true,
+    WwwOverrideDir = Arg("--www"),
+});
+await rt.StartAsync();
+
+var done = new TaskCompletionSource();
+using var sigInt = System.Runtime.InteropServices.PosixSignalRegistration.Create(System.Runtime.InteropServices.PosixSignal.SIGINT, c => { c.Cancel = true; done.TrySetResult(); });
+using var sigTerm = System.Runtime.InteropServices.PosixSignalRegistration.Create(System.Runtime.InteropServices.PosixSignal.SIGTERM, c => { c.Cancel = true; done.TrySetResult(); });
+await done.Task;
+
+/// <summary>lavfi test pattern. "sparse" emits one changed frame every 2 s, like a mostly static desktop with dup_frames=0.</summary>
+sealed class TestPatternSource(string size, int fps, string pattern) : ICaptureSource
+{
+    public string Description => $"test pattern {size}@{fps} ({pattern})";
+    public string? RequiredFilter => "testsrc2";
+
+    public IReadOnlyList<string> InputArgs(HostOptions o, bool probe) =>
+        new[] { "-re", "-f", "lavfi", "-i", $"testsrc2=size={size}:rate={fps}" };
+
+    public IReadOnlyList<EncoderProfile> Candidates(VideoCodec codec)
+    {
+        var sparse = pattern == "sparse" ? $"select='not(mod(n\\,{fps * 2}))'," : "";
+        return codec == VideoCodec.Hevc
+            ? new[] { new EncoderProfile("libx265", "libx265", codec, EncoderVendor.Software, sparse + "format=yuv420p") }
+            : new[] { new EncoderProfile("libx264", "libx264", codec, EncoderVendor.Software, sparse + "format=yuv420p") };
+    }
+}

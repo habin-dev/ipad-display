@@ -1,0 +1,226 @@
+using System.Net.NetworkInformation;
+using System.Reflection;
+using IpadDisplay.Core.Capture;
+using IpadDisplay.Core.Certificates;
+using IpadDisplay.Core.Config;
+using IpadDisplay.Core.Logging;
+using IpadDisplay.Core.Streaming;
+using IpadDisplay.Core.Web;
+using Microsoft.Extensions.Logging;
+
+namespace IpadDisplay.Core;
+
+public sealed class HostRuntimeSettings
+{
+    public required AppPaths Paths { get; init; }
+    public required HostOptions Options { get; init; }
+    public required ICaptureSource Source { get; init; }
+    public bool EchoLogToConsole { get; init; }
+    public string? WwwOverrideDir { get; init; }
+}
+
+/// <summary>
+/// Composition root shared by the Windows tray host and the cross-platform dev server:
+/// logging, certificates, web server, stream hub and the ffmpeg supervisor.
+/// </summary>
+public sealed class HostRuntime : IAsyncDisposable
+{
+    private readonly HostRuntimeSettings _settings;
+    private readonly CancellationTokenSource _cts = new();
+    private Task? _supervisorTask;
+    private WebServer? _web;
+    private Timer? _certDebounce;
+
+    public HostRuntime(HostRuntimeSettings settings)
+    {
+        _settings = settings;
+        var level = Enum.TryParse<LogLevel>(settings.Options.LogLevel, true, out var l) ? l : LogLevel.Information;
+        FileLogger = new FileLoggerProvider(settings.Paths.LogDir, level, settings.Options.LogRetentionDays, settings.EchoLogToConsole);
+        Loggers = LoggerFactory.Create(b =>
+        {
+            b.SetMinimumLevel(LogLevel.Trace);
+            b.AddFilter("Microsoft", LogLevel.Warning);
+            b.AddFilter("Microsoft.AspNetCore.Server.Kestrel.Connections", LogLevel.Error);
+            b.AddProvider(FileLogger);
+        });
+        Log = Loggers.CreateLogger("Host");
+        Hub = new StreamHub(Loggers.CreateLogger("StreamHub"));
+        Selector = new EncoderSelector(settings.Source, settings.Options, Loggers.CreateLogger("EncoderSelector"));
+        Supervisor = new PipelineSupervisor(settings.Options, settings.Source, Selector, Hub, Loggers.CreateLogger("Pipeline"), Loggers.CreateLogger("ffmpeg"));
+        Certificates = new CertificateManager(settings.Paths.CertDir, Loggers.CreateLogger("Certificates"));
+        Assets = new EmbeddedAssets(overrideDir: settings.WwwOverrideDir);
+    }
+
+    public static string Version =>
+        typeof(HostRuntime).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "0.0.0";
+
+    public HostOptions Options => _settings.Options;
+    public AppPaths Paths => _settings.Paths;
+    public ICaptureSource Source => _settings.Source;
+    public FileLoggerProvider FileLogger { get; }
+    public ILoggerFactory Loggers { get; }
+    public ILogger Log { get; }
+    public StreamHub Hub { get; }
+    public EncoderSelector Selector { get; }
+    public PipelineSupervisor Supervisor { get; }
+    public CertificateManager Certificates { get; }
+    public EmbeddedAssets Assets { get; }
+    public FfmpegInfo? Ffmpeg { get; private set; }
+    public string? FfmpegProblem { get; private set; }
+    public DateTime StartedAt { get; } = DateTime.Now;
+
+    public async Task StartAsync()
+    {
+        Log.LogInformation("==== iPad Display host {Version} starting (pid {Pid}, {Os}, .NET {Net}) ====",
+            Version, Environment.ProcessId, Environment.OSVersion, Environment.Version);
+        Log.LogInformation("Data dir: {Dir}; capture source: {Source}", Paths.DataDir, Source.Description);
+        Log.LogInformation("Options: {Json}", Options.ToJson().Replace("\n", " ").Replace("  ", ""));
+
+        await DetectFfmpegAsync();
+
+        Certificates.Initialize(NetworkInfo.CertificateDnsNames(), NetworkInfo.CertificateIps());
+        NetworkChange.NetworkAddressChanged += OnNetworkChanged;
+
+        _web = new WebServer(Options, Certificates, Hub, Assets, Loggers, GetStatus, reason => Supervisor.RequestRestart(reason));
+        await _web.StartAsync(_cts.Token);
+
+        _supervisorTask = Task.Run(() => Supervisor.RunAsync(_cts.Token));
+
+        foreach (var url in AccessUrls()) Log.LogInformation("iPad URL: {Url}", url);
+    }
+
+    public async Task DetectFfmpegAsync()
+    {
+        var path = FfmpegInfo.Locate(Options.FfmpegPath, Paths.DataDir);
+        if (path == null)
+        {
+            FfmpegProblem = "ffmpeg를 찾을 수 없습니다. ffmpeg.exe를 프로그램 폴더에 두거나 config.json의 FfmpegPath를 지정하세요.";
+            Log.LogError("ffmpeg not found (configured: '{Configured}'). Put ffmpeg.exe next to the host exe, in {Data}\\ffmpeg\\bin, or on PATH.",
+                Options.FfmpegPath, Paths.DataDir);
+            return;
+        }
+        try
+        {
+            var info = await FfmpegInfo.QueryAsync(path, _cts.Token);
+            Log.LogInformation("ffmpeg: {Path} — {Version}", info.Path, info.VersionLine);
+            var relevant = new[] { "hevc_nvenc", "hevc_amf", "hevc_qsv", "h264_nvenc", "h264_amf", "h264_qsv", "libx264", "libx265" };
+            Log.LogInformation("ffmpeg encoders available: {List}", string.Join(", ", relevant.Where(info.Encoders.Contains)));
+            if (Source.RequiredFilter != null && !info.Filters.Contains(Source.RequiredFilter))
+            {
+                FfmpegProblem = $"이 ffmpeg 빌드에는 {Source.RequiredFilter} 필터가 없습니다. ffmpeg 6.1 이상(gyan.dev full/essentials 빌드)을 사용하세요.";
+                Log.LogError("ffmpeg at {Path} has no '{Filter}' filter. Use FFmpeg 6.1+ (e.g. gyan.dev essentials/full build).", path, Source.RequiredFilter);
+                return;
+            }
+            FfmpegProblem = null;
+            Ffmpeg = info;
+            Selector.Ffmpeg = info;
+            Supervisor.Ffmpeg = info;
+            Supervisor.Wake();
+        }
+        catch (Exception ex)
+        {
+            FfmpegProblem = "ffmpeg 실행 실패: " + ex.Message;
+            Log.LogError(ex, "Could not run ffmpeg at {Path}", path);
+        }
+    }
+
+    private void OnNetworkChanged(object? sender, EventArgs e)
+    {
+        // Debounce: adapters flap while a cable is (un)plugged.
+        _certDebounce?.Dispose();
+        _certDebounce = new Timer(_ =>
+        {
+            try
+            {
+                var addrs = NetworkInfo.LocalIPv4().Select(a => $"{a.Address} ({a.InterfaceName})");
+                Log.LogInformation("Network addresses changed: {Addrs}", string.Join(", ", addrs));
+                Certificates.EnsureServerCertificate(NetworkInfo.CertificateDnsNames(), NetworkInfo.CertificateIps());
+            }
+            catch (Exception ex)
+            {
+                Log.LogWarning(ex, "Certificate refresh after network change failed");
+            }
+        }, null, 2000, Timeout.Infinite);
+    }
+
+    public IReadOnlyList<string> AccessUrls()
+    {
+        var list = new List<string>();
+        foreach (var a in NetworkInfo.LocalIPv4()) list.Add($"https://{a.Address}:{Options.HttpsPort}/");
+        list.Add($"https://{NetworkInfo.HostName().ToLowerInvariant()}.local:{Options.HttpsPort}/");
+        return list;
+    }
+
+    public IReadOnlyList<string> SetupUrls() =>
+        NetworkInfo.LocalIPv4().Select(a => $"http://{a.Address}:{Options.HttpPort}/setup").ToList();
+
+    public object GetStatus()
+    {
+        var (fps, bps) = Hub.Rates();
+        var cfg = Hub.Config;
+        return new
+        {
+            version = Version,
+            buildId = Assets.BuildId,
+            uptimeSec = (int)(DateTime.Now - StartedAt).TotalSeconds,
+            ffmpeg = new { path = Ffmpeg?.Path, version = Ffmpeg?.VersionLine, problem = FfmpegProblem },
+            pipeline = new
+            {
+                state = Supervisor.State.ToString(),
+                detail = Supervisor.StateDetail,
+                encoder = Supervisor.CurrentProfile?.Id,
+                pid = Supervisor.FfmpegPid,
+                streamingSince = Supervisor.StreamingSince,
+                starts = Supervisor.StartCount,
+                lastError = Supervisor.LastError,
+                lastErrorAt = Supervisor.LastErrorAt,
+                command = Supervisor.LastCommandLine,
+            },
+            stream = new
+            {
+                generation = Hub.Generation,
+                codec = cfg?.CodecString,
+                framesIn = Hub.FramesIn,
+                keyframesIn = Hub.KeyframesIn,
+                lastFrameAt = Hub.LastFrameAt,
+                fps = Math.Round(fps, 1),
+                mbps = Math.Round(bps / 1e6, 2),
+            },
+            encoderProbes = Selector.Results.Select(r => new { id = r.ProfileId, ok = r.Ok, message = r.Message, at = r.At, ms = (int)r.Took.TotalMilliseconds }),
+            clients = Hub.Clients.Select(c => new
+            {
+                id = c.Id,
+                remote = c.Remote,
+                connectedAt = c.ConnectedAt,
+                h264 = c.Caps.H264,
+                hevc = c.Caps.Hevc,
+                framesSent = c.FramesSent,
+                framesDropped = c.FramesDropped,
+                congestionEvents = c.CongestionEvents,
+                resyncs = c.Resyncs,
+                queuedMessages = c.QueuedMessages,
+                queuedKb = c.QueuedVideoBytes / 1024,
+                waitingForKey = c.WaitingForKey,
+                clientStats = c.LastClientStats,
+            }),
+            urls = AccessUrls(),
+            setupUrls = SetupUrls(),
+        };
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        Log.LogInformation("Shutting down");
+        NetworkChange.NetworkAddressChanged -= OnNetworkChanged;
+        _cts.Cancel();
+        if (_supervisorTask != null)
+        {
+            try { await _supervisorTask.WaitAsync(TimeSpan.FromSeconds(5)); } catch { }
+        }
+        if (_web != null) await _web.DisposeAsync();
+        _certDebounce?.Dispose();
+        Log.LogInformation("==== stopped ====");
+        Loggers.Dispose();
+        FileLogger.Dispose();
+    }
+}
