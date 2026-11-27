@@ -25,6 +25,13 @@ jobs:
           npm install --no-audit --no-fund
           npx playwright install --with-deps chromium
           node run-e2e.js
+      - name: Upload e2e logs on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-logs
+          path: /tmp/ipad-display-e2e-*/
+          if-no-files-found: ignore
 
   windows-publish:
     runs-on: windows-latest

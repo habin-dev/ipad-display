@@ -74,6 +74,18 @@ async function main() {
   const browser = await chromium.launch();
   const context = await browser.newContext({ ignoreHTTPSErrors: true, viewport: { width: 1024, height: 768 }, deviceScaleFactor: 2 });
   const page = await context.newPage();
+
+  // Preflight: the test browser itself must decode H.264 via WebCodecs, otherwise every test below
+  // would just time out. (Some Chromium headless-shell builds ship without proprietary codecs.)
+  await page.goto(`http://127.0.0.1:${HTTP}/api/ping`);
+  const support = await page.evaluate(async () => {
+    if (!('VideoDecoder' in window)) return 'no VideoDecoder';
+    const r = await VideoDecoder.isConfigSupported({ codec: 'avc1.640029' });
+    return r.supported ? 'ok' : 'avc1 unsupported';
+  }).catch(e => 'error: ' + e.message);
+  console.log(`browser: Chromium ${browser.version()}, H.264 WebCodecs: ${support}`);
+  if (support !== 'ok') throw new Error(`test browser cannot decode H.264 (${support}); use a Playwright build with proprietary codecs`);
+
   const consoleLines = [];
   page.on('console', m => consoleLines.push(m.text()));
 
