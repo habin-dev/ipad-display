@@ -28,6 +28,17 @@ public interface ICaptureSource
     /// <summary>ffmpeg input arguments. <paramref name="probe"/> = short self-test run that must produce frames quickly.</summary>
     IReadOnlyList<string> InputArgs(HostOptions options, bool probe);
 
+    /// <summary>
+    /// Input + filter arguments for one run. Default: <see cref="InputArgs"/> followed by "-vf filter".
+    /// Sources that need a filter_complex (e.g. a capture device on another GPU) override this.
+    /// </summary>
+    IReadOnlyList<string> VideoArgs(HostOptions options, EncoderProfile profile, bool probe)
+    {
+        var list = new List<string>(InputArgs(options, probe));
+        if (!string.IsNullOrEmpty(profile.Filter)) list.AddRange(new[] { "-vf", profile.Filter });
+        return list;
+    }
+
     /// <summary>Candidate encoders for a codec, in priority order.</summary>
     IReadOnlyList<EncoderProfile> Candidates(VideoCodec codec);
 
@@ -119,8 +130,7 @@ public static class FfmpegCommand
         var gopFrames = Math.Max(1, (int)Math.Round(o.FrameRate * o.GopSeconds));
         var gopSec = o.GopSeconds.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture);
         var args = new List<string> { "-hide_banner", "-nostdin", "-nostats", "-loglevel", "warning" };
-        args.AddRange(source.InputArgs(o, probe));
-        if (!string.IsNullOrEmpty(p.Filter)) args.AddRange(new[] { "-vf", p.Filter });
+        args.AddRange(source.VideoArgs(o, p, probe));
         args.AddRange(new[] { "-an", "-sn", "-dn", "-c:v", p.EncoderName });
         args.AddRange(EncoderTuning.Args(p, o));
         args.AddRange(new[]

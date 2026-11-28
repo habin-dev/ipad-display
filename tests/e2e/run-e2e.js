@@ -218,6 +218,30 @@ async function main() {
     await ctx2.close();
   });
 
+  // P1: the host picks the virtual display and switches it to the iPad's resolution, following rotation.
+  await stopServer();
+  startServer(['--fake-displays']);
+  await waitFor('server up', async () => (await fetch(`http://127.0.0.1:${HTTP}/api/ping`)).ok);
+  await step('virtual display follows iPad resolution and rotation', async () => {
+    const ctx3 = await browser.newContext({ ignoreHTTPSErrors: true, viewport: { width: 1024, height: 768 }, deviceScaleFactor: 2 });
+    const p = await ctx3.newPage();
+    await p.goto(base + '/');
+    await waitFor('decoding', async () => (await stats(p))?.decoded > 5, 20000);
+    const landscape = await waitFor('virtual display at 2048x1536', async () => {
+      const d = (await status()).display;
+      return d.selected && d.selected.startsWith('DISPLAY2 2048x1536') && d;
+    }, 10000);
+    if (landscape.ipadResolution !== '2048x1536') throw new Error('ipadResolution ' + landscape.ipadResolution);
+    if (landscape.resolutionWarning) throw new Error('unexpected warning: ' + landscape.resolutionWarning);
+    await p.setViewportSize({ width: 768, height: 1024 });   // rotate to portrait
+    await waitFor('virtual display at 1536x2048', async () => (await status()).display.ipadResolution === '1536x2048', 10000);
+    const logs = fs.readdirSync(path.join(dataDir, 'logs')).map(f => fs.readFileSync(path.join(dataDir, 'logs', f), 'utf8')).join('\n');
+    if (!/Switched DISPLAY2 from 1920x1080@60Hz to 2048x1536@60Hz/.test(logs)) throw new Error('no landscape switch in log');
+    if (!/Switched DISPLAY2 from 2048x1536@60Hz to 1536x2048@60Hz/.test(logs)) throw new Error('no portrait switch in log');
+    console.log('        (DISPLAY2 1920x1080 -> 2048x1536 (landscape) -> 1536x2048 (portrait))');
+    await ctx3.close();
+  });
+
   await step('client logs reach the host log', async () => {
     const logs = fs.readdirSync(path.join(dataDir, 'logs')).map(f => fs.readFileSync(path.join(dataDir, 'logs', f), 'utf8')).join('\n');
     if (!/\[Client [^\]]+\] .*client [0-9a-f]+ start; caps/.test(logs)) throw new Error('no client start line in host log');

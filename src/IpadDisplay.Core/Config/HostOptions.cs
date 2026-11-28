@@ -24,7 +24,19 @@ public sealed class HostOptions
     /// <summary>"auto" or an exact ffmpeg encoder name (e.g. "h264_nvenc") to force it.</summary>
     public string Encoder { get; set; } = "auto";
 
-    /// <summary>ddagrab output_idx: which monitor to capture (0 = first output of the adapter).</summary>
+    /// <summary>
+    /// Which monitor to capture: "auto" (a virtual display if one exists, else the primary monitor),
+    /// "primary", a device name such as "DISPLAY3", or "index:N" (DXGI output N of the first GPU).
+    /// </summary>
+    public string Display { get; set; } = "auto";
+
+    /// <summary>
+    /// When capturing a virtual display, switch it to the iPad's resolution and orientation automatically
+    /// (only to modes the display driver offers; real monitors are never changed).
+    /// </summary>
+    public bool AutoResolution { get; set; } = true;
+
+    /// <summary>Legacy (P0): ddagrab output_idx on the first GPU. Used only when Display is empty.</summary>
     public int OutputIndex { get; set; } = 0;
 
     /// <summary>Capture frame rate cap.</summary>
@@ -124,8 +136,19 @@ public sealed class HostOptions
         LogRetentionDays = Math.Clamp(LogRetentionDays, 1, 365);
         EncoderArgs ??= new();
         FfmpegPath ??= "";
+        Display = string.IsNullOrWhiteSpace(Display) ? (OutputIndex != 0 ? $"index:{OutputIndex}" : "auto") : Display.Trim();
         return this;
     }
 
     public string ToJson() => JsonSerializer.Serialize(this, JsonOptions);
+
+    /// <summary>Writes the current settings (used by the tray menu). The previous file is kept as config.json.bak.</summary>
+    public void Save(string path)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        if (File.Exists(path)) File.Copy(path, path + ".bak", overwrite: true);
+        var tmp = path + ".tmp";
+        File.WriteAllText(tmp, ToJson());
+        File.Move(tmp, path, overwrite: true);
+    }
 }

@@ -62,6 +62,9 @@ public sealed class PipelineSupervisor
     public int? FfmpegPid { get; private set; }
     public DateTime? StreamingSince { get; private set; }
     public int StartCount { get; private set; }
+
+    /// <summary>When the current/last ffmpeg capture process was started (UTC).</summary>
+    public DateTime? LastStartAtUtc { get; private set; }
     public string? LastError { get; private set; }
     public DateTime? LastErrorAt { get; private set; }
     public string? LastCommandLine { get; private set; }
@@ -270,6 +273,7 @@ public sealed class PipelineSupervisor
         SetState(PipelineState.Starting, profile.Id);
         CurrentProfile = profile;
         StartCount++;
+        LastStartAtUtc = DateTime.UtcNow;
         _log.LogInformation("Starting capture #{N} with {Id}: ffmpeg {Args}", StartCount, profile.Id, LastCommandLine);
 
         FfmpegProcess proc;

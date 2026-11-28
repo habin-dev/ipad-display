@@ -27,10 +27,11 @@ public sealed class WebServer : IAsyncDisposable
     private readonly Func<object> _status;
     private readonly Action<string> _restart;
     private readonly ILogger _log;
+    private readonly Action<JsonElement?>? _clientScreen;
     private WebApplication? _app;
 
     public WebServer(HostOptions options, CertificateManager certs, StreamHub hub, EmbeddedAssets assets, ILoggerFactory loggers,
-        Func<object> status, Action<string> restart)
+        Func<object> status, Action<string> restart, Action<JsonElement?>? clientScreen = null)
     {
         _options = options;
         _certs = certs;
@@ -39,6 +40,7 @@ public sealed class WebServer : IAsyncDisposable
         _loggers = loggers;
         _status = status;
         _restart = restart;
+        _clientScreen = clientScreen;
         _log = loggers.CreateLogger("WebServer");
     }
 
@@ -66,7 +68,7 @@ public sealed class WebServer : IAsyncDisposable
         builder.Services.AddSingleton<Microsoft.Extensions.Hosting.IHostLifetime, OwnerControlledLifetime>();
 
         var app = builder.Build();
-        var ws = new WebSocketHandler(_hub, _options, _assets.BuildId, _loggers);
+        var ws = new WebSocketHandler(_hub, _options, _assets.BuildId, _loggers, _clientScreen);
 
         app.Use(async (ctx, next) =>
         {

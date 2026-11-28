@@ -19,7 +19,7 @@ Windows 호스트 (C# .NET 8 트레이 앱)                                     
 | 단계 | 내용 | 상태 |
 |---|---|---|
 | **P0** | 현재 모니터 미러링 + 자동 복구 | **완료** (Windows 11 + NVIDIA + iPad Pro M4 실기 확인) |
-| P1 | 가상 디스플레이(IddCx VDD)로 확장, 2752x2064 | 예정 (`OutputIndex` 설정으로 캡처 대상 모니터 지정 가능) |
+| **P1** | 가상 디스플레이(IddCx VDD)로 확장, iPad 화면에 1:1 | **완료** (실기 확인: 가로 2752x1936 / 세로 2064x2624 자동 전환) → [확장 모니터로 쓰기](#확장-모니터로-쓰기-p1-가상-디스플레이) |
 | P2 | 터치 (탭=클릭, 두 손가락=스크롤, 길게 누르기=우클릭) | 예정 |
 | P3 | 애플 펜슬 (필압·기울기·호버, `InjectSyntheticPointerInput` PT_PEN) | 예정 |
 | P4 | 트레이 UI, 화질 프리셋, 120Hz 실험 | 예정 (트레이 메뉴는 P0에 최소 기능만 있음) |
@@ -27,10 +27,10 @@ Windows 호스트 (C# .NET 8 트레이 앱)                                     
 이 저장소의 개발 환경(Linux)에서 확인한 것:
 
 - 전체 솔루션 빌드(Windows 트레이 앱 포함), `win-x64` 자체 포함 단일 exe publish 성공
-- 단위 테스트 40개 (FLV 파서, 코덱 문자열, 혼잡 제어, GOP 재전송, 인증서 체인, 설정, ffmpeg 명령 구성)
+- 단위 테스트 52개 (FLV 파서, 코덱 문자열, 혼잡 제어, GOP 재전송, 인증서 체인, 설정, ffmpeg 명령 구성)
 - **종단 간 테스트**: 실제 ffmpeg(libx264/libx265) → 호스트 → WebSocket → 헤드리스 Chromium WebCodecs 디코딩.
   ffmpeg 강제 종료 복구, 재시작 요청, 디코더 오류 복구, 호스트 재시작 후 자동 재연결,
-  잠금 화면 대기·해제 후 복귀, 정적 화면 중간 참여(GOP 캐시), HEVC 실패 시 H.264 자동 전환, 클라이언트 로그 수집까지 10개 시나리오 통과
+  잠금 화면 대기·해제 후 복귀, 정적 화면 중간 참여(GOP 캐시), HEVC 실패 시 H.264 자동 전환, 가상 디스플레이 해상도·회전 맞춤(가짜 디스플레이), 클라이언트 로그 수집까지 12개 시나리오 통과
 
 실기(Windows 11, NVIDIA GPU, ffmpeg 9.1, iPad Pro 13" M4 / Safari, Wi-Fi)에서 확인한 것:
 
@@ -63,10 +63,18 @@ Windows 호스트 (C# .NET 8 트레이 앱)                                     
 
 ## 빌드
 
-### 방법 A: GitHub Actions 결과물 받기
+### 방법 A: 빌드된 exe 받기 (권장)
 
-브랜치에 push하면 `.github/workflows/ci.yml`이 실행되어 `IpadDisplay-win-x64` 아티팩트(`IpadDisplay.exe` + `scripts/*.ps1`)를 만듭니다.
-GitHub 저장소의 **Actions** 탭 → 해당 실행 → **Artifacts**에서 내려받으세요.
+CI를 통과한 빌드는 항상 같은 주소에 `IpadDisplay.exe` 하나로 올라갑니다 (GitHub에 로그인한 브라우저에서 클릭).
+
+| 버전 | 다운로드 |
+|---|---|
+| 최신 정식 (`main`) | <https://github.com/habin-dev/ipad-display/releases/latest/download/IpadDisplay.exe> |
+| 개발 중 (작업 브랜치, 테스트용) | <https://github.com/habin-dev/ipad-display/releases/download/dev/IpadDisplay.exe> |
+
+받은 파일로 `C:\IpadDisplay\IpadDisplay.exe`를 덮어쓰면 됩니다 (실행 중이면 트레이에서 먼저 종료).
+어떤 커밋의 빌드인지는 [Releases](https://github.com/habin-dev/ipad-display/releases) 페이지에, 실행 중인 버전은 로그 첫 줄(`host 0.1.0+<커밋>`)에 나옵니다.
+보조 스크립트(`allow-firewall.ps1`, `collect-logs.ps1`)도 같은 Releases 페이지에 있습니다.
 
 ### 방법 B: PC에서 직접 빌드
 
@@ -117,7 +125,90 @@ cd ipad-display
 IpadDisplay.exe                 트레이 앱 (일반 사용)
 IpadDisplay.exe --console       콘솔 창에 로그를 실시간 출력 (문제 확인용)
 IpadDisplay.exe --data <폴더>   데이터 폴더 변경 (기본 %LOCALAPPDATA%\IpadDisplay)
+IpadDisplay.exe --list-displays 캡처할 수 있는 모니터 목록, 지원 해상도, "auto"가 고를 모니터 출력
 ```
+
+## 확장 모니터로 쓰기 (P1: 가상 디스플레이)
+
+기본 상태(가상 디스플레이 없음)에서는 주 모니터를 **미러링**합니다. iPad를 **별도의 확장 모니터**로 쓰려면
+Windows에 가상 모니터를 하나 만들어야 합니다. 서명된 오픈소스 드라이버
+[Virtual Display Driver](https://github.com/VirtualDrivers/Virtual-Display-Driver)를 사용합니다.
+
+### 1. 드라이버 설치
+
+관리자 PowerShell에서:
+
+```powershell
+winget install --id=VirtualDrivers.Virtual-Display-Driver -e
+```
+
+또는 [Releases](https://github.com/VirtualDrivers/Virtual-Display-Driver/releases)에서 Windows 10/11용 설치 파일을 받아
+**Virtual Driver Control** 앱에서 **Install**을 누릅니다. `vcruntime140.dll` 오류가 나면 Microsoft Visual C++ 재배포 패키지를 먼저 설치하세요.
+설치되면 장치 관리자 › 디스플레이 어댑터에 **Virtual Display Driver**가 생기고, 설정 › 디스플레이에 모니터가 하나 늘어납니다.
+
+### 2. iPad 해상도 추가
+
+`C:\VirtualDisplayDriver\vdd_settings.xml`을 메모장(관리자)으로 열고, 모니터 수를 1로 두고 `<resolutions>` 안에
+iPad Pro 13" 해상도를 가로·세로 두 방향 모두 추가합니다 (다른 기존 항목은 그대로 둬도 됩니다).
+
+```xml
+<monitors>
+    <count>1</count>
+</monitors>
+...
+<global>
+    <g_refresh_rate>60</g_refresh_rate>
+</global>
+<resolutions>
+    <resolution>
+        <width>2752</width>
+        <height>2064</height>
+        <refresh_rate>60</refresh_rate>
+    </resolution>
+    <resolution>
+        <width>2064</width>
+        <height>2752</height>
+        <refresh_rate>60</refresh_rate>
+    </resolution>
+</resolutions>
+```
+
+저장 후 드라이버를 다시 시작합니다: Virtual Driver Control의 드라이버 재시작, 또는 장치 관리자에서 Virtual Display Driver를
+**사용 안 함 → 사용**, 또는 PC 재부팅. iPad Pro 11"는 2420x1668 / 1668x2420을 넣으면 됩니다.
+
+> 해상도 항목 이름과 적용 방법은 드라이버 문서를 기준으로 했지만 버전에 따라 다를 수 있습니다.
+> `IpadDisplay.exe --list-displays`로 가상 모니터의 지원 해상도 목록에 2752x2064가 보이면 성공입니다.
+
+### 3. Windows 디스플레이 설정
+
+설정 › 시스템 › 디스플레이에서:
+
+- 여러 디스플레이: **디스플레이 확장**
+- 가상 모니터를 끌어서 실제 iPad를 둔 쪽(왼쪽/오른쪽)에 배치
+- 배율: **200%** 권장 (iPad 화면은 264ppi라 100%면 글자가 매우 작습니다. 200%면 1376x1032 크기의 레티나 화면처럼 쓰게 됩니다)
+
+### 4. 호스트가 알아서 하는 것
+
+- **캡처 대상 자동 선택**: 설정 `Display`가 `auto`(기본)이면 가상 디스플레이를 찾아 캡처하고, 없으면 주 모니터를 미러링합니다.
+  트레이 메뉴 **캡처할 모니터**에서 직접 고를 수도 있습니다 (선택은 `config.json`에 저장).
+- **해상도 자동 맞춤**: iPad가 연결되면 가상 모니터를 iPad 해상도로 바꾸고, iPad를 세로로 돌리면 2064x2752로 바꿉니다
+  (`AutoResolution`, 트레이 메뉴에서 끌 수 있음). 드라이버가 제공하는 해상도로만 바꾸며 **실제 모니터는 절대 바꾸지 않습니다.**
+  원하는 해상도가 없으면 트레이 풍선과 상태(`/api/status`의 `display.resolutionWarning`)로 알려 줍니다.
+- 해상도가 iPad와 정확히 같으면 iPad에서 1:1로 그려지므로 글자가 가장 선명합니다.
+- **iPad 상태 표시줄(시계·배터리)**: 화면을 한 번 탭하면 전체 화면으로 전환해 상태 표시줄을 숨기려고 시도합니다.
+  전체 화면이 안 되는 환경에서는 상태 표시줄 **아래**부터 그리고, 가상 모니터도 그 크기(예: 2752x2000)에 맞추려고 합니다.
+  그 크기가 드라이버에 없으면 트레이/로그에 `... 모드가 없습니다`로 정확한 크기가 나오니, 그 해상도를 `vdd_settings.xml`에 추가하세요.
+  실기 예 (iPad Pro 13" M4, iPadOS 홈 화면 앱, 전체 화면 불가): 가로 **2752x1936**, 세로 **2064x2624**. 추가 후에는 PC 재부팅이 확실합니다.
+- **작업 표시줄**: 설정 › 개인 설정 › 작업 표시줄 › 작업 표시줄 동작에서 "모든 디스플레이에 작업 표시줄 표시"를 켜고,
+  "작업 표시줄 앱 표시 위치"를 "모든 작업 표시줄"로 두면 iPad 쪽에도 아이콘이 보입니다.
+
+### 주의
+
+- 가상 모니터는 iPad가 연결되지 않았을 때도 Windows에 존재합니다. 창이 그쪽으로 열리면 `Win + Shift + ←/→`로 옮기거나,
+  쓰지 않을 때는 장치 관리자에서 Virtual Display Driver를 사용 안 함으로 두세요.
+- 드라이버 문서에 따르면 **GPU 드라이버를 업데이트하기 전에는 Virtual Display Driver를 제거**하는 것이 좋습니다.
+  화면이 안 나오는 문제가 생기면 `Win + P`로 표시 모드를 바꾸거나 안전 모드에서 장치를 제거하세요.
+- 제거: 설정 › 앱 › 설치된 앱 › Virtual Display Driver › 제거.
 
 ## 설정 (`%LOCALAPPDATA%\IpadDisplay\config.json`)
 
@@ -130,7 +221,9 @@ IpadDisplay.exe --data <폴더>   데이터 폴더 변경 (기본 %LOCALAPPDATA%
 | `FfmpegPath` | `""` | 비우면 자동 탐색 |
 | `Codec` | `auto` | `auto`(iPad와 인코더가 되면 HEVC, 아니면 H.264), `hevc`, `h264` |
 | `Encoder` | `auto` | 특정 인코더 강제. 예: `h264_nvenc` |
-| `OutputIndex` | 0 | 캡처할 모니터 (ddagrab `output_idx`). P1에서 가상 디스플레이 번호로 바꿈 |
+| `Display` | `auto` | 캡처할 모니터: `auto`(가상 디스플레이 우선, 없으면 주 모니터), `primary`, `DISPLAY3` 같은 장치 이름, `index:N`. 트레이 메뉴에서도 선택 |
+| `AutoResolution` | true | 가상 디스플레이를 iPad 해상도·방향에 자동으로 맞춤 (실제 모니터는 바꾸지 않음) |
+| `OutputIndex` | 0 | (P0 호환용) `Display`가 비어 있을 때만 쓰는 ddagrab `output_idx` |
 | `FrameRate` | 60 | 최대 프레임레이트 |
 | `BitrateMbps` | 30 | 비트레이트 상한 (화질 모드는 고정 품질 + 상한) |
 | `Quality` | 20 | 고정 품질 값(cq/crf). 낮을수록 선명하고 커짐 |
@@ -182,6 +275,8 @@ IpadDisplay.exe --data <폴더>   데이터 폴더 변경 (기본 %LOCALAPPDATA%
 - `Encoder ... works` / `Encoder ... not usable: <이유>` — 인코더 자동 선택 결과
 - `Starting capture #N with <인코더>: ffmpeg <전체 명령줄>` — 그대로 복사해 직접 실행해 볼 수 있음 (끝의 `pipe:1`을 `test.flv`로 바꾸면 파일로 저장)
 - `Stream generation N: <코덱> via <인코더>` — 스트림 (재)시작
+- `Capture target: DISPLAYn ...` — 어떤 모니터를 캡처하는지와 전체 모니터 목록 (선택이 바뀔 때마다)
+- `Switched DISPLAYn from ... to ...` / `offers no ... mode` — 가상 디스플레이 해상도 자동 맞춤 결과
 - `ffmpeg stopped (...)`, `Display change ...`, `Restart requested: ...` — 복구 동작
 - `Capture unavailable ...` / `Capture available again` — 잠금 화면 등으로 캡처가 막혔다가 풀림
 - `[Client cN] ...` — iPad 쪽 이벤트(연결, 디코더 오류, HEVC 전환 등)와 60초마다 통계
@@ -198,7 +293,9 @@ IpadDisplay.exe --data <폴더>   데이터 폴더 변경 (기본 %LOCALAPPDATA%
 | "호스트에 연결할 수 없음" | 호스트 실행 여부, 포트 8443 방화벽, PC 주소 변경 여부 |
 | 트레이가 빨간색 | ffmpeg 경로/버전. `ddagrab`이 없는 빌드면 6.1 이상 essentials/full 빌드로 교체 |
 | 화면이 안 나오고 주황색 반복 | 로그의 `not usable:` 이유 확인. `Encoder`를 `libx264`로 강제해 캡처 자체가 되는지 확인 |
-| 글자가 흐림 | `Quality`를 낮추기(예: 16), `BitrateMbps` 올리기. 미러링에서는 PC 해상도와 iPad 비율(4:3)이 달라 스케일링됨 → P1 가상 디스플레이에서 2752x2064 1:1로 해결 예정 |
+| 글자가 흐림 | 미러링 중이면 PC 해상도를 iPad에 맞춰 늘려 보여 주므로 흐립니다 → [가상 디스플레이](#확장-모니터로-쓰기-p1-가상-디스플레이) 사용. 그래도 흐리면 `Quality`를 낮추기(예: 16), `BitrateMbps` 올리기 |
+| 가상 디스플레이가 아니라 주 모니터가 나옴 | `IpadDisplay.exe --list-displays`에서 가상 모니터가 `virtual`로 표시되는지 확인. 아니면 트레이 › 캡처할 모니터에서 직접 선택 |
+| 가상 디스플레이 해상도가 안 바뀜 | 트레이 풍선/`/api/status`의 `resolutionWarning` 확인. "모드가 없습니다"면 `vdd_settings.xml`에 해상도를 추가하고 드라이버 재시작 |
 
 ## 개발
 
@@ -230,6 +327,7 @@ dotnet run --project tools/IpadDisplay.DevServer -- --pattern moving --size 2752
 `--www`를 주면 내장 파일 대신 폴더의 파일을 제공하므로 수정 후 새로고침만 하면 됩니다.
 `--pattern sparse`는 2초마다 한 프레임만 내보내 `dup_frames=0`의 정적 화면을 흉내 냅니다.
 `--lock-file <경로>`를 주면 그 파일이 있는 동안 Windows 잠금 화면처럼 캡처가 실패합니다.
+`--fake-displays`는 주 모니터 + 가상 모니터가 있는 것처럼 동작해 모니터 선택·해상도 자동 맞춤을 시험할 수 있습니다.
 
 ### 프로토콜 요약
 

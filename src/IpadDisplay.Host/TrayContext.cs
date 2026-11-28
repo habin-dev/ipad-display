@@ -16,6 +16,8 @@ internal sealed class TrayContext : ApplicationContext
     private readonly NotifyIcon _icon;
     private readonly ToolStripMenuItem _statusItem;
     private readonly ToolStripMenuItem _urlsMenu;
+    private readonly ToolStripMenuItem _displayMenu;
+    private string? _lastResolutionWarningShown;
     private readonly System.Windows.Forms.Timer _timer;
     private readonly Dictionary<Color, Icon> _icons = new();
     private DisplayWatcher? _watcher;
@@ -32,6 +34,8 @@ internal sealed class TrayContext : ApplicationContext
         menu.Items.Add(new ToolStripSeparator());
         _urlsMenu = new ToolStripMenuItem("iPad 접속 주소 (클릭하면 복사)");
         menu.Items.Add(_urlsMenu);
+        _displayMenu = new ToolStripMenuItem("캡처할 모니터");
+        menu.Items.Add(_displayMenu);
         menu.Items.Add("이 PC에서 설정 페이지 열기", null, (_, _) => OpenUrl($"http://localhost:{rt.Options.HttpPort}/setup"));
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("캡처 다시 시작", null, (_, _) => rt.Supervisor.RequestRestart("tray menu", reprobeEncoders: true));
@@ -113,6 +117,10 @@ internal sealed class TrayContext : ApplicationContext
                 _ => (Color.SteelBlue, clients > 0 ? $"대기 · {clients}대" : "대기 중 (iPad 미연결)"),
             };
         }
+        var rw = _rt.Displays.ResolutionWarning;
+        if (rw != null && rw != _lastResolutionWarningShown && clients > 0)
+            _icon.ShowBalloonTip(8000, "iPad Display: 해상도", rw, ToolTipIcon.Warning);
+        _lastResolutionWarningShown = rw;
         _icon.Icon = IconFor(color);
         var tip = $"iPad Display — {text}";
         _icon.Text = tip.Length > 63 ? tip[..63] : tip;
@@ -129,7 +137,9 @@ internal sealed class TrayContext : ApplicationContext
             _ => $"{s.State}: {s.StateDetail}",
         };
         if (s.LastError != null && s.State != PipelineState.Streaming) line += $"  (최근 오류: {Truncate(s.LastError, 80)})";
+        if (_rt.Displays.ResolutionWarning is { } warn) line += $"  ⚠ {Truncate(warn, 90)}";
         _statusItem.Text = line;
+        RefreshDisplayMenu();
 
         _urlsMenu.DropDownItems.Clear();
         foreach (var u in _rt.SetupUrls().Concat(_rt.AccessUrls()))
@@ -142,6 +152,55 @@ internal sealed class TrayContext : ApplicationContext
         }
     }
 
+    private void RefreshDisplayMenu()
+    {
+        _displayMenu.DropDownItems.Clear();
+        var current = _rt.Options.Display;
+        var displays = _rt.Displays.Refresh();
+        var selected = _rt.Displays.LastChoice?.Display?.Describe();
+        _displayMenu.Text = "캡처할 모니터" + (selected != null ? $": {selected.Split(' ')[0]}" : "");
+
+        void Add(string text, string value)
+        {
+            var item = new ToolStripMenuItem(text) { Checked = string.Equals(current, value, StringComparison.OrdinalIgnoreCase) };
+            item.Click += (_, _) => SelectDisplay(value);
+            _displayMenu.DropDownItems.Add(item);
+        }
+        Add("자동 (가상 디스플레이 우선, 없으면 주 모니터)", "auto");
+        Add("주 모니터", "primary");
+        if (displays.Count > 0) _displayMenu.DropDownItems.Add(new ToolStripSeparator());
+        foreach (var d in displays)
+        {
+            var label = $"{d.ShortName}  {d.Width}x{d.Height}@{d.RefreshHz}Hz" +
+                        (d.Primary ? "  주 모니터" : "") + (d.IsVirtual ? "  가상" : "") +
+                        $"  — {(string.IsNullOrEmpty(d.MonitorName) ? d.DriverName : d.MonitorName)}";
+            Add(label, d.ShortName);
+        }
+        _displayMenu.DropDownItems.Add(new ToolStripSeparator());
+        var autoRes = new ToolStripMenuItem("가상 디스플레이 해상도를 iPad에 자동 맞춤") { Checked = _rt.Options.AutoResolution };
+        autoRes.Click += (_, _) =>
+        {
+            _rt.Options.AutoResolution = !_rt.Options.AutoResolution;
+            SaveOptions();
+        };
+        _displayMenu.DropDownItems.Add(autoRes);
+    }
+
+    private void SelectDisplay(string value)
+    {
+        if (string.Equals(_rt.Options.Display, value, StringComparison.OrdinalIgnoreCase)) return;
+        _log.LogInformation("Capture display changed in tray: {Old} -> {New}", _rt.Options.Display, value);
+        _rt.Options.Display = value;
+        SaveOptions();
+        _rt.Supervisor.RequestRestart("capture display changed to " + value);
+    }
+
+    private void SaveOptions()
+    {
+        try { _rt.Options.Save(_rt.Paths.ConfigFile); }
+        catch (Exception ex) { _log.LogWarning(ex, "Could not save config.json"); }
+    }
+
     private void SaveDiagnostics()
     {
         try
@@ -149,6 +208,10 @@ internal sealed class TrayContext : ApplicationContext
             var extra = new Dictionary<string, string>
             {
                 ["displays"] = DisplayWatcher.Signature(),
+                ["capture displays (dxgi)"] = string.Join("\n", _rt.Displays.Refresh().Select(d =>
+                    $"{d.Describe()} | gpu {d.AdapterName} | driver {d.DriverName} | monitor {d.MonitorName}")),
+                ["capture target"] = $"{_rt.Displays.LastChoice?.Display?.Describe() ?? "-"} ({_rt.Displays.LastChoice?.Reason})",
+                ["resolution"] = _rt.Displays.ResolutionWarning ?? "ok",
                 ["windows"] = $"{Environment.OSVersion.VersionString}",
             };
             var desktop = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);

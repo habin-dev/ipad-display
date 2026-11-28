@@ -24,6 +24,9 @@ await using var rt = new HostRuntime(new HostRuntimeSettings
     Source = source,
     EchoLogToConsole = true,
     WwwOverrideDir = Arg("--www"),
+    // --fake-displays: a primary monitor plus a "Virtual Display Driver" monitor whose mode changes are only
+    // recorded, to exercise display selection and auto-resolution without Windows.
+    DisplayProvider = args.Contains("--fake-displays") ? new FakeDisplayProvider() : null,
 });
 await rt.StartAsync();
 
@@ -31,6 +34,33 @@ var done = new TaskCompletionSource();
 using var sigInt = System.Runtime.InteropServices.PosixSignalRegistration.Create(System.Runtime.InteropServices.PosixSignal.SIGINT, c => { c.Cancel = true; done.TrySetResult(); });
 using var sigTerm = System.Runtime.InteropServices.PosixSignalRegistration.Create(System.Runtime.InteropServices.PosixSignal.SIGTERM, c => { c.Cancel = true; done.TrySetResult(); });
 await done.Task;
+
+sealed class FakeDisplayProvider : IDisplayProvider
+{
+    private readonly object _lock = new();
+    private readonly List<DisplayOutput> _displays = new()
+    {
+        new(@"\\.\DISPLAY1", 0, 0, "Fake GPU", "Fake GPU", "Generic PnP Monitor", 1920, 1080, 60, 0, 0, true),
+        new(@"\\.\DISPLAY2", 0, 1, "Fake GPU", "Virtual Display Driver", "VDD by MTT", 1920, 1080, 60, 1920, 0, false),
+    };
+
+    public IReadOnlyList<DisplayOutput> GetDisplays() { lock (_lock) return _displays.ToList(); }
+
+    public IReadOnlyList<DisplayMode> GetModes(string deviceName) => deviceName.EndsWith("2")
+        ? new[] { new DisplayMode(1920, 1080, 60), new DisplayMode(2048, 1536, 60), new DisplayMode(1536, 2048, 60), new DisplayMode(2752, 2064, 60), new DisplayMode(2064, 2752, 60) }
+        : new[] { new DisplayMode(1920, 1080, 60) };
+
+    public bool TrySetMode(string deviceName, DisplayMode mode, out string error)
+    {
+        lock (_lock)
+        {
+            var i = _displays.FindIndex(d => d.DeviceName == deviceName);
+            _displays[i] = _displays[i] with { Width = mode.Width, Height = mode.Height, RefreshHz = mode.RefreshHz };
+        }
+        error = "";
+        return true;
+    }
+}
 
 /// <summary>
 /// lavfi test pattern. "sparse" emits one changed frame every 2 s, like a mostly static desktop with dup_frames=0.

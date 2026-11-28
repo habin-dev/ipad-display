@@ -34,8 +34,11 @@ internal sealed class WebSocketHandler
     private readonly ILogger _log;
     private readonly ILoggerFactory _loggers;
 
-    public WebSocketHandler(StreamHub hub, HostOptions options, string buildId, ILoggerFactory loggers)
+    private readonly Action<JsonElement?>? _clientScreen;
+
+    public WebSocketHandler(StreamHub hub, HostOptions options, string buildId, ILoggerFactory loggers, Action<JsonElement?>? clientScreen = null)
     {
+        _clientScreen = clientScreen;
         _hub = hub;
         _options = options;
         _buildId = buildId;
@@ -182,6 +185,7 @@ internal sealed class WebSocketHandler
                     {
                         _hub.UpdateCapabilities(session, caps);
                     }
+                    _clientScreen?.Invoke(caps.Screen);
                     break;
                 }
                 case "ping":
@@ -195,6 +199,15 @@ internal sealed class WebSocketHandler
                     var reason = root.TryGetProperty("reason", out var r) ? r.GetString() ?? "" : "";
                     clientLog.LogInformation("resync requested: {Reason}", reason);
                     _hub.Resync(session, "client: " + reason, resendConfig: true);
+                    break;
+                }
+                case "screen":
+                {
+                    // iPad rotated or the viewport changed: may switch the virtual display's resolution.
+                    var screen = root.TryGetProperty("screen", out var sc) ? sc.Clone() : (JsonElement?)null;
+                    clientLog.LogInformation("screen changed: {Screen}", screen?.GetRawText() ?? "-");
+                    session.Caps.Screen = screen;
+                    _clientScreen?.Invoke(screen);
                     break;
                 }
                 case "stats":
