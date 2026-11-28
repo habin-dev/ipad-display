@@ -459,15 +459,50 @@
 
   // Physical screen + current viewport in device pixels. The host uses it to switch a virtual display to the
   // iPad's resolution in the current orientation (2752x2064 landscape / 2064x2752 portrait on a 13" iPad Pro).
+  // cw/ch = the area we actually draw into (below the status bar unless fullscreen): the host sizes a virtual
+  // display to exactly this so the picture is 1:1.
   function screenInfo() {
     const dpr = window.devicePixelRatio || 1;
     return {
       w: Math.round(screen.width * dpr), h: Math.round(screen.height * dpr), dpr,
       vw: Math.round(innerWidth * dpr), vh: Math.round(innerHeight * dpr),
-      standalone: !!navigator.standalone,
+      cw: Math.round(canvas.clientWidth * dpr), ch: Math.round(canvas.clientHeight * dpr),
+      standalone: !!navigator.standalone, fullscreen: isFullscreen(),
     };
   }
-  const screenKey = info => `${info.vw >= info.vh ? 'L' : 'P'}${info.w}x${info.h}`;
+  const screenKey = info => `${info.cw}x${info.ch}/${info.vw >= info.vh ? 'L' : 'P'}${info.w}x${info.h}`;
+
+  // Fullscreen hides the iPad status bar. It needs a user gesture, so it is tried on the first tap.
+  function isFullscreen() { return !!(document.fullscreenElement || document.webkitFullscreenElement); }
+  function tryFullscreen() {
+    if (isFullscreen() || state.fullscreenUnsupported) return;
+    const el = document.documentElement;
+    const req = el.requestFullscreen || el.webkitRequestFullscreen;
+    if (!req) {
+      state.fullscreenUnsupported = true;
+      log('info', 'fullscreen API not available; drawing below the status bar');
+      return;
+    }
+    try {
+      const r = req.call(el);
+      if (r && typeof r.then === 'function') r.catch(onFullscreenError);
+    } catch (e) {
+      onFullscreenError(e);
+    }
+  }
+  function onFullscreenError(e) {
+    state.fullscreenFailures = (state.fullscreenFailures || 0) + 1;
+    log('info', 'fullscreen request failed', e && (e.message || e.name || e));
+    if (state.fullscreenFailures >= 2) state.fullscreenUnsupported = true;
+  }
+  ['fullscreenchange', 'webkitfullscreenchange'].forEach(ev => document.addEventListener(ev, () => {
+    log('info', isFullscreen() ? 'entered fullscreen' : 'left fullscreen');
+    requestAnimationFrame(redraw);
+    reportScreen();
+  }));
+  ['fullscreenerror', 'webkitfullscreenerror'].forEach(ev => document.addEventListener(ev, onFullscreenError));
+  document.addEventListener('touchend', tryFullscreen, { passive: true });
+  document.addEventListener('click', tryFullscreen);
   let screenTimer = 0;
   function reportScreen() {
     clearTimeout(screenTimer);

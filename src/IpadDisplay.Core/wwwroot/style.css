@@ -6,7 +6,10 @@ html, body {
   -webkit-tap-highlight-color: transparent; touch-action: none;
   font: 15px/1.4 -apple-system, system-ui, sans-serif; color: #ddd;
 }
-#screen { position: fixed; inset: 0; width: 100vw; height: 100vh; display: block; background: #000; }
+/* Below the iPad status bar (it would otherwise sit translucently on top of the picture). In fullscreen
+   the status bar is hidden and the inset becomes 0, so the canvas covers the whole screen. */
+#screen { position: fixed; left: 0; top: env(safe-area-inset-top, 0px); width: 100%; height: calc(100% - env(safe-area-inset-top, 0px));
+  display: block; background: #000; } /* explicit height: a canvas with height:auto keeps its intrinsic 2:1 aspect */
 .status { position: fixed; pointer-events: none; text-align: center; transition: opacity .2s; }
 .status.center { inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 24px; }
 .status.center .status-title { font-size: 22px; font-weight: 600; color: #fff; }

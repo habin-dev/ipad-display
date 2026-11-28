@@ -64,6 +64,15 @@ public class DisplayTests
         Assert.Equal((ew, eh), DisplaySelector.DesiredResolution(sw, sh, vw, vh));
 
     [Fact]
+    public void DesiredResolutionPrefersDrawableCanvas()
+    {
+        // Below the status bar (not fullscreen) the canvas is shorter than the screen.
+        Assert.Equal((2752, 2000), DisplaySelector.DesiredResolution(2064, 2752, 2752, 2000, 2752, 2000));
+        Assert.Equal((2752, 2064), DisplaySelector.DesiredResolution(2064, 2752, 2752, 2064, 2752, 2064));
+        Assert.Equal((2752, 2064), DisplaySelector.DesiredResolution(2064, 2752, 2752, 2064, 0, 0)); // older client
+    }
+
+    [Fact]
     public void PickModeMatchesCaptureFrameRate()
     {
         // Virtual Display Driver replicates its <global> refresh list (60..244 Hz) onto every resolution.

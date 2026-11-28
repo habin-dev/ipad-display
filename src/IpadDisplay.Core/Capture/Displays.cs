@@ -91,9 +91,13 @@ public static class DisplaySelector
         return fallback with { Reason = fallback.Reason + " (fallback)", Warning = $"설정한 모니터 '{setting}'가 없어 자동 선택했습니다." };
     }
 
-    /// <summary>Mode that matches the iPad's screen in its current orientation (device pixels).</summary>
-    public static (int Width, int Height)? DesiredResolution(int screenW, int screenH, int viewportW, int viewportH)
+    /// <summary>
+    /// Resolution that maps 1:1 onto the iPad (device pixels): the drawable canvas size when the client reports
+    /// it (it excludes the status bar unless the app is fullscreen), else the screen in its current orientation.
+    /// </summary>
+    public static (int Width, int Height)? DesiredResolution(int screenW, int screenH, int viewportW, int viewportH, int canvasW = 0, int canvasH = 0)
     {
+        if (canvasW >= 320 && canvasH >= 320) return (canvasW, canvasH);
         if (screenW <= 0 || screenH <= 0) return null;
         int longSide = Math.Max(screenW, screenH), shortSide = Math.Min(screenW, screenH);
         bool landscape = viewportW <= 0 || viewportH <= 0 || viewportW >= viewportH;

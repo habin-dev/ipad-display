@@ -89,7 +89,7 @@ public sealed class DisplayManager
     {
         if (screen is not { ValueKind: JsonValueKind.Object } s) return;
         int Get(string name) => s.TryGetProperty(name, out var v) && v.TryGetInt32(out var i) ? i : 0;
-        var desired = DisplaySelector.DesiredResolution(Get("w"), Get("h"), Get("vw"), Get("vh"));
+        var desired = DisplaySelector.DesiredResolution(Get("w"), Get("h"), Get("vw"), Get("vh"), Get("cw"), Get("ch"));
         if (desired == null) return;
         ClientResolution = desired;
         if (_provider == null) return;
