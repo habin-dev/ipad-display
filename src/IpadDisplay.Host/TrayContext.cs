@@ -17,6 +17,7 @@ internal sealed class TrayContext : ApplicationContext
     private readonly ToolStripMenuItem _statusItem;
     private readonly ToolStripMenuItem _urlsMenu;
     private readonly ToolStripMenuItem _displayMenu;
+    private readonly ToolStripMenuItem _inputItem;
     private string? _lastResolutionWarningShown;
     private readonly System.Windows.Forms.Timer _timer;
     private readonly Dictionary<Color, Icon> _icons = new();
@@ -36,6 +37,14 @@ internal sealed class TrayContext : ApplicationContext
         menu.Items.Add(_urlsMenu);
         _displayMenu = new ToolStripMenuItem("캡처할 모니터");
         menu.Items.Add(_displayMenu);
+        _inputItem = new ToolStripMenuItem("iPad 터치로 PC 조작") { CheckOnClick = true, Checked = rt.Options.AllowInput };
+        _inputItem.Click += (_, _) =>
+        {
+            rt.Options.AllowInput = _inputItem.Checked;
+            _log.LogInformation("AllowInput set to {Value} from tray", rt.Options.AllowInput);
+            SaveOptions();
+        };
+        menu.Items.Add(_inputItem);
         menu.Items.Add("이 PC에서 설정 페이지 열기", null, (_, _) => OpenUrl($"http://localhost:{rt.Options.HttpPort}/setup"));
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("캡처 다시 시작", null, (_, _) => rt.Supervisor.RequestRestart("tray menu", reprobeEncoders: true));

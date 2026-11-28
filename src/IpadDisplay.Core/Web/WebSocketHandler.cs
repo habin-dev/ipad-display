@@ -36,8 +36,12 @@ internal sealed class WebSocketHandler
 
     private readonly Action<JsonElement?>? _clientScreen;
 
-    public WebSocketHandler(StreamHub hub, HostOptions options, string buildId, ILoggerFactory loggers, Action<JsonElement?>? clientScreen = null)
+    private readonly Input.InputRouter? _input;
+
+    public WebSocketHandler(StreamHub hub, HostOptions options, string buildId, ILoggerFactory loggers, Action<JsonElement?>? clientScreen = null,
+        Input.InputRouter? input = null)
     {
+        _input = input;
         _clientScreen = clientScreen;
         _hub = hub;
         _options = options;
@@ -100,6 +104,7 @@ internal sealed class WebSocketHandler
         finally
         {
             _hub.Detach(session);
+            _input?.ReleaseAll(session.Id, "disconnected");
             connCts.Cancel();
             try { await sendTask; } catch { }
             if (ws.State is WebSocketState.Open or WebSocketState.CloseReceived)
@@ -201,6 +206,10 @@ internal sealed class WebSocketHandler
                     _hub.Resync(session, "client: " + reason, resendConfig: true);
                     break;
                 }
+                case "in":
+                    // Mouse primitives from the iPad's gesture recogniser (P2). Only attached clients may inject.
+                    if (session.Attached) _input?.Handle(session.Id, root);
+                    break;
                 case "screen":
                 {
                     // iPad rotated or the viewport changed: may switch the virtual display's resolution.

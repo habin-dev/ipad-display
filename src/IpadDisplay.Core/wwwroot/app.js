@@ -425,6 +425,7 @@
     const s = Math.abs(scale - 1) < 0.01 ? 1 : scale;
     const dw = Math.round(fw * s), dh = Math.round(fh * s);
     const dx = Math.floor((cw - dw) / 2), dy = Math.floor((ch - dh) / 2);
+    state.drawRect = { dx, dy, dw, dh };
     ctx.imageSmoothingEnabled = s !== 1;
     ctx.imageSmoothingQuality = 'high';
     ctx.drawImage(frame, dx, dy, dw, dh);
@@ -549,6 +550,167 @@
   window.addEventListener('pageshow', e => { if (e.persisted) connect('pageshow'); });
   window.addEventListener('online', () => { state.reconnectDelay = 500; if (!state.ws) connect('online'); });
   document.addEventListener('touchstart', () => keepAwake(), { passive: true });
+
+  // ---------------------------------------------------------------- input (P2: touch -> mouse)
+  // Gestures are recognised here; the host only executes mouse primitives at frame-relative positions.
+  //   1 finger:  tap = left click (double tap snaps to the first tap for a reliable double click),
+  //              drag = left-button drag, long press = right click
+  //   2 fingers: move = scroll (natural direction), quick tap = right click
+  //   3 fingers: reserved (tap toggles the HUD)
+  const TAP_SLOP = 10;            // CSS px a finger may wander and still count as a tap / long press
+  const LONG_PRESS_MS = 550;
+  const DOUBLE_TAP_MS = 400, DOUBLE_TAP_SNAP = 30;
+  const TWO_FINGER_TAP_MS = 300;
+  const WHEEL_PER_PX = 3;         // WHEEL_DELTA units per CSS px (one 120 notch ~ 40 px of finger travel)
+  const inp = { pointers: new Map(), mode: 'idle', start: null, last: null, timer: 0, lastTap: null, prev: null, acc: { x: 0, y: 0 }, twoAt: 0, twoMoved: false };
+
+  function toFrame(clientX, clientY) {
+    const r = state.drawRect;
+    if (!r || !r.dw || !r.dh) return null;
+    const box = canvas.getBoundingClientRect();
+    const dpr = window.devicePixelRatio || 1;
+    return { x: ((clientX - box.left) * dpr - r.dx) / r.dw, y: ((clientY - box.top) * dpr - r.dy) / r.dh };
+  }
+  function sendIn(e, p, extra) {
+    if (!p) return;
+    send({ t: 'in', e, x: +p.x.toFixed(6), y: +p.y.toFixed(6), ...extra });
+    state.stats.inputs = (state.stats.inputs || 0) + 1;
+  }
+  const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+  function centroid() {
+    let x = 0, y = 0;
+    for (const p of inp.pointers.values()) { x += p.x; y += p.y; }
+    const n = Math.max(1, inp.pointers.size);
+    return { x: x / n, y: y / n };
+  }
+  function cancelLongPress() { clearTimeout(inp.timer); inp.timer = 0; }
+  function endDrag() {
+    if (inp.mode === 'drag' && inp.last) sendIn('up', toFrame(inp.last.x, inp.last.y), { b: 0 });
+  }
+
+  function onPointerDown(ev) {
+    if (ev.pointerType === 'mouse') return onMouse(ev);
+    ev.preventDefault();
+    try { canvas.setPointerCapture(ev.pointerId); } catch { }
+    inp.pointers.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
+    const n = inp.pointers.size;
+    if (n === 1) {
+      inp.mode = 'pending';
+      inp.start = { x: ev.clientX, y: ev.clientY, t: performance.now() };
+      inp.last = inp.start;
+      sendIn('move', toFrame(ev.clientX, ev.clientY));
+      cancelLongPress();
+      inp.timer = setTimeout(() => {
+        if (inp.mode !== 'pending') return;
+        const p = toFrame(inp.start.x, inp.start.y);
+        sendIn('down', p, { b: 1 });
+        sendIn('up', p, { b: 1 });
+        inp.mode = 'consumed';
+        flash(inp.start.x, inp.start.y);
+      }, LONG_PRESS_MS);
+    } else if (n === 2) {
+      cancelLongPress();
+      endDrag();
+      inp.mode = 'two';
+      inp.twoAt = performance.now();
+      inp.twoMoved = false;
+      inp.prev = centroid();
+      inp.twoStart = inp.prev;
+      inp.acc = { x: 0, y: 0 };
+    } else {
+      cancelLongPress();
+      endDrag();
+      inp.mode = 'multi';
+    }
+  }
+
+  function onPointerMove(ev) {
+    if (ev.pointerType === 'mouse') return onMouse(ev);
+    if (!inp.pointers.has(ev.pointerId)) return;
+    inp.pointers.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
+    if (inp.mode === 'pending' && dist(inp.start, { x: ev.clientX, y: ev.clientY }) > TAP_SLOP) {
+      cancelLongPress();
+      inp.mode = 'drag';
+      sendIn('down', toFrame(inp.start.x, inp.start.y), { b: 0 });
+    }
+    if (inp.mode === 'drag') {
+      inp.last = { x: ev.clientX, y: ev.clientY };
+      sendIn('move', toFrame(ev.clientX, ev.clientY));
+    } else if (inp.mode === 'two') {
+      const c = centroid();
+      if (dist(c, inp.twoStart) > TAP_SLOP) inp.twoMoved = true;
+      inp.acc.y += (c.y - inp.prev.y) * WHEEL_PER_PX;   // fingers up -> content up -> wheel down (negative)
+      inp.acc.x += -(c.x - inp.prev.x) * WHEEL_PER_PX;  // fingers left -> content left -> scroll right
+      inp.prev = c;
+      const dy = Math.trunc(inp.acc.y), dx = Math.trunc(inp.acc.x);
+      if (dy || dx) {
+        inp.acc.y -= dy;
+        inp.acc.x -= dx;
+        sendIn('wheel', toFrame(c.x, c.y), { dy, dx });
+      }
+    }
+  }
+
+  function onPointerUp(ev) {
+    if (ev.pointerType === 'mouse') return onMouse(ev);
+    if (!inp.pointers.has(ev.pointerId)) return;
+    const centre = centroid();
+    inp.pointers.delete(ev.pointerId);
+    const left = inp.pointers.size;
+    const now = performance.now();
+    if (inp.mode === 'pending' && left === 0) {
+      cancelLongPress();
+      if (ev.type === 'pointercancel') { inp.mode = 'idle'; return; }
+      let pt = { x: inp.start.x, y: inp.start.y };
+      if (inp.lastTap && now - inp.lastTap.t < DOUBLE_TAP_MS && dist(inp.lastTap, pt) < DOUBLE_TAP_SNAP) pt = inp.lastTap;
+      const p = toFrame(pt.x, pt.y);
+      sendIn('down', p, { b: 0 });
+      sendIn('up', p, { b: 0 });
+      inp.lastTap = { x: pt.x, y: pt.y, t: now };
+    } else if (inp.mode === 'drag' && left === 0) {
+      endDrag();
+    } else if (inp.mode === 'two' && left <= 1) {
+      if (!inp.twoMoved && now - inp.twoAt < TWO_FINGER_TAP_MS) {
+        const p = toFrame(inp.twoStart.x, inp.twoStart.y);
+        sendIn('down', p, { b: 1 });
+        sendIn('up', p, { b: 1 });
+        flash(inp.twoStart.x, inp.twoStart.y);
+      }
+      inp.mode = left === 0 ? 'idle' : 'consumed';
+      return;
+    }
+    if (left === 0) inp.mode = 'idle';
+  }
+
+  // Mouse (desktop browser, e.g. testing): pass through directly.
+  function onMouse(ev) {
+    const p = toFrame(ev.clientX, ev.clientY);
+    const b = ev.button === 2 ? 1 : ev.button === 1 ? 2 : 0;
+    if (ev.type === 'pointermove') sendIn('move', p);
+    else if (ev.type === 'pointerdown') { ev.preventDefault(); sendIn('down', p, { b }); }
+    else if (ev.type === 'pointerup') sendIn('up', p, { b });
+  }
+
+  function flash(x, y) {
+    const d = document.createElement('div');
+    d.className = 'touch-flash';
+    d.style.left = `${x}px`;
+    d.style.top = `${y}px`;
+    document.body.appendChild(d);
+    setTimeout(() => d.remove(), 450);
+  }
+
+  canvas.addEventListener('pointerdown', onPointerDown);
+  canvas.addEventListener('pointermove', onPointerMove);
+  canvas.addEventListener('pointerup', onPointerUp);
+  canvas.addEventListener('pointercancel', onPointerUp);
+  canvas.addEventListener('contextmenu', e => e.preventDefault());
+  canvas.addEventListener('wheel', ev => {
+    ev.preventDefault();
+    const p = toFrame(ev.clientX, ev.clientY);
+    const k = ev.deltaMode === 1 ? 40 : 1; // lines -> px
+    sendIn('wheel', p, { dy: Math.round(-ev.deltaY * k * WHEEL_PER_PX), dx: Math.round(ev.deltaX * k * WHEEL_PER_PX) });
+  }, { passive: false });
 
   // HUD: three-finger tap (or "h" on a keyboard) toggles the stats overlay.
   document.addEventListener('touchstart', e => { if (e.touches.length === 3) toggleHud(); }, { passive: true });

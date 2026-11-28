@@ -63,6 +63,7 @@ internal static class Program
             Source = new DdaGrabSource(() => runtimeRef?.Displays.ResolveTarget() ?? new CaptureTarget(0, options.OutputIndex)),
             EchoLogToConsole = console,
             DisplayProvider = new WindowsDisplayProvider(),
+            InputInjector = new WindowsInputInjector(),
         });
         runtimeRef = runtime;
         foreach (var w in warnings) runtime.Log.LogWarning("{Warning}", w);

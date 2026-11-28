@@ -36,6 +36,12 @@ public sealed class HostOptions
     /// </summary>
     public bool AutoResolution { get; set; } = true;
 
+    /// <summary>
+    /// P2: let the iPad control the mouse (tap = click, drag, long press = right click, two-finger scroll).
+    /// Anyone who can reach the host on the LAN could then control the PC; turn off on untrusted networks.
+    /// </summary>
+    public bool AllowInput { get; set; } = true;
+
     /// <summary>Legacy (P0): ddagrab output_idx on the first GPU. Used only when Display is empty.</summary>
     public int OutputIndex { get; set; } = 0;
 
