@@ -100,15 +100,19 @@ public static class DisplaySelector
         return landscape ? (longSide, shortSide) : (shortSide, longSide);
     }
 
-    /// <summary>Best mode with exactly that resolution: keep the current refresh rate if offered, else the highest &lt;= 120 Hz.</summary>
-    public static DisplayMode? PickMode(IReadOnlyList<DisplayMode> modes, int width, int height, int currentHz)
+    /// <summary>
+    /// Mode with exactly that resolution whose refresh rate matches the capture frame rate; otherwise the
+    /// lowest rate above it, otherwise the highest below it. (A virtual display refreshing faster than we
+    /// capture only costs GPU time; the driver's global refresh list often offers 60..244 Hz for every size.)
+    /// </summary>
+    public static DisplayMode? PickMode(IReadOnlyList<DisplayMode> modes, int width, int height, int preferredHz)
     {
         var candidates = modes.Where(m => m.Width == width && m.Height == height).ToList();
         if (candidates.Count == 0) return null;
-        var same = candidates.FirstOrDefault(m => m.RefreshHz == currentHz);
-        if (same.Width != 0) return same;
-        var capped = candidates.Where(m => m.RefreshHz <= 120).OrderByDescending(m => m.RefreshHz).FirstOrDefault();
-        return capped.Width != 0 ? capped : candidates.OrderBy(m => m.RefreshHz).First();
+        var exact = candidates.FirstOrDefault(m => m.RefreshHz == preferredHz);
+        if (exact.Width != 0) return exact;
+        var above = candidates.Where(m => m.RefreshHz > preferredHz).OrderBy(m => m.RefreshHz).FirstOrDefault();
+        return above.Width != 0 ? above : candidates.OrderByDescending(m => m.RefreshHz).First();
     }
 }
 

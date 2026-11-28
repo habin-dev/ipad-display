@@ -64,11 +64,14 @@ public class DisplayTests
         Assert.Equal((ew, eh), DisplaySelector.DesiredResolution(sw, sh, vw, vh));
 
     [Fact]
-    public void PickModeKeepsRefreshRateWhenPossible()
+    public void PickModeMatchesCaptureFrameRate()
     {
-        var modes = new List<DisplayMode> { new(2752, 2064, 60), new(2752, 2064, 120), new(2752, 2064, 144), new(1920, 1080, 60) };
+        // Virtual Display Driver replicates its <global> refresh list (60..244 Hz) onto every resolution.
+        var modes = new List<DisplayMode> { new(2752, 2064, 244), new(2752, 2064, 120), new(2752, 2064, 90), new(2752, 2064, 60), new(1920, 1080, 60) };
         Assert.Equal(new DisplayMode(2752, 2064, 60), DisplaySelector.PickMode(modes, 2752, 2064, 60));
-        Assert.Equal(new DisplayMode(2752, 2064, 120), DisplaySelector.PickMode(modes, 2752, 2064, 75));
+        Assert.Equal(new DisplayMode(2752, 2064, 120), DisplaySelector.PickMode(modes, 2752, 2064, 100)); // next above
+        Assert.Equal(new DisplayMode(2752, 2064, 244), DisplaySelector.PickMode(modes, 2752, 2064, 240));
+        Assert.Equal(new DisplayMode(2752, 2064, 60), DisplaySelector.PickMode(new List<DisplayMode> { new(2752, 2064, 30), new(2752, 2064, 60) }, 2752, 2064, 75)); // highest below
         Assert.Null(DisplaySelector.PickMode(modes, 2064, 2752, 60));
     }
 

@@ -107,6 +107,16 @@ internal static class Program
                 sb.AppendLine($"    gpu: {d.AdapterName} | driver: {d.DriverName} | monitor: {d.MonitorName} | at {d.X},{d.Y}");
                 var modes = provider.GetModes(d.DeviceName);
                 sb.AppendLine($"    modes ({modes.Count}): {string.Join(", ", modes.Take(20))}{(modes.Count > 20 ? ", ..." : "")}");
+                // iPad Pro 13" (M4) and 11" (M4) native resolutions, both orientations.
+                foreach (var (w, h, name) in new[] { (2752, 2064, "iPad Pro 13\""), (2420, 1668, "iPad Pro 11\"") })
+                {
+                    string Has(int mw, int mh)
+                    {
+                        var hz = modes.Where(m => m.Width == mw && m.Height == mh).Select(m => m.RefreshHz).OrderBy(x => x).ToList();
+                        return hz.Count == 0 ? "없음" : string.Join("/", hz) + "Hz";
+                    }
+                    sb.AppendLine($"    {name}: 가로 {w}x{h} {Has(w, h)}, 세로 {h}x{w} {Has(h, w)}");
+                }
             }
             foreach (var setting in new[] { "auto", "primary" })
             {

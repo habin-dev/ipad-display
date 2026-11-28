@@ -113,7 +113,7 @@ public sealed class DisplayManager
                 return;
             }
             var modes = _provider.GetModes(d.DeviceName);
-            var mode = DisplaySelector.PickMode(modes, w, h, d.RefreshHz);
+            var mode = DisplaySelector.PickMode(modes, w, h, _options.FrameRate);
             if (mode == null)
             {
                 ResolutionWarning = $"가상 디스플레이({d.ShortName})에 {w}x{h} 모드가 없습니다. vdd_settings.xml에 해상도를 추가하세요.";
