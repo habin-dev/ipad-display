@@ -17,6 +17,9 @@ public sealed class HostRuntimeSettings
     public required ICaptureSource Source { get; init; }
     public bool EchoLogToConsole { get; init; }
     public string? WwwOverrideDir { get; init; }
+
+    /// <summary>Windows display enumeration / mode switching (null on other platforms).</summary>
+    public IDisplayProvider? DisplayProvider { get; init; }
 }
 
 /// <summary>
@@ -48,6 +51,7 @@ public sealed class HostRuntime : IAsyncDisposable
         Selector = new EncoderSelector(settings.Source, settings.Options, Loggers.CreateLogger("EncoderSelector"));
         Supervisor = new PipelineSupervisor(settings.Options, settings.Source, Selector, Hub, Loggers.CreateLogger("Pipeline"), Loggers.CreateLogger("ffmpeg"));
         Certificates = new CertificateManager(settings.Paths.CertDir, Loggers.CreateLogger("Certificates"));
+        Displays = new DisplayManager(settings.Options, settings.DisplayProvider, Loggers.CreateLogger("Displays"));
         Assets = new EmbeddedAssets(overrideDir: settings.WwwOverrideDir);
     }
 
@@ -64,6 +68,7 @@ public sealed class HostRuntime : IAsyncDisposable
     public EncoderSelector Selector { get; }
     public PipelineSupervisor Supervisor { get; }
     public CertificateManager Certificates { get; }
+    public DisplayManager Displays { get; }
     public EmbeddedAssets Assets { get; }
     public FfmpegInfo? Ffmpeg { get; private set; }
     public string? FfmpegProblem { get; private set; }
@@ -81,7 +86,16 @@ public sealed class HostRuntime : IAsyncDisposable
         Certificates.Initialize(NetworkInfo.CertificateDnsNames(), NetworkInfo.CertificateIps());
         NetworkChange.NetworkAddressChanged += OnNetworkChanged;
 
-        _web = new WebServer(Options, Certificates, Hub, Assets, Loggers, GetStatus, reason => Supervisor.RequestRestart(reason));
+        _web = new WebServer(Options, Certificates, Hub, Assets, Loggers, GetStatus, reason => Supervisor.RequestRestart(reason),
+            screen => Task.Run(() =>
+            {
+                try { Displays.OnClientScreen(screen); }
+                catch (Exception ex) { Log.LogWarning(ex, "Resolution fitting failed"); }
+            }));
+        if (Displays.Available)
+        {
+            Displays.ResolveTarget(); // log the display layout and the chosen monitor at startup
+        }
         await _web.StartAsync(_cts.Token);
 
         _supervisorTask = Task.Run(() => Supervisor.RunAsync(_cts.Token));
@@ -186,6 +200,7 @@ public sealed class HostRuntime : IAsyncDisposable
                 fps = Math.Round(fps, 1),
                 mbps = Math.Round(bps / 1e6, 2),
             },
+            display = Displays.Status(),
             encoderProbes = Selector.Results.Select(r => new { id = r.ProfileId, ok = r.Ok, message = r.Message, at = r.At, ms = (int)r.Took.TotalMilliseconds }),
             clients = Hub.Clients.Select(c => new
             {

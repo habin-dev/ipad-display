@@ -15,6 +15,8 @@ internal static class Program
           IpadDisplay.exe                 tray app (normal use)
           IpadDisplay.exe --console       same, with the log printed to a console window
           IpadDisplay.exe --data <dir>    use another data directory (default %LOCALAPPDATA%\IpadDisplay)
+          IpadDisplay.exe --list-displays [--out <file>]
+                                          print monitors as the capture sees them (and the one "auto" picks)
         """;
 
     [STAThread]
@@ -29,6 +31,7 @@ internal static class Program
             Console.WriteLine(Usage);
             return 0;
         }
+        if (args.Contains("--list-displays")) return ListDisplays(args);
         if (console && !Native.AttachConsole(-1)) Native.AllocConsole();
         if (console)
         {
@@ -51,13 +54,17 @@ internal static class Program
 
         var warnings = new List<string>();
         var options = HostOptions.LoadOrCreate(paths.ConfigFile, warnings.Add);
+        HostRuntime? runtimeRef = null;
         var runtime = new HostRuntime(new HostRuntimeSettings
         {
             Paths = paths,
             Options = options,
-            Source = new DdaGrabSource(),
+            // Resolve the monitor (virtual display first) right before each capture start.
+            Source = new DdaGrabSource(() => runtimeRef?.Displays.ResolveTarget() ?? new CaptureTarget(0, options.OutputIndex)),
             EchoLogToConsole = console,
+            DisplayProvider = new WindowsDisplayProvider(),
         });
+        runtimeRef = runtime;
         foreach (var w in warnings) runtime.Log.LogWarning("{Warning}", w);
 
         Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
@@ -80,5 +87,49 @@ internal static class Program
         // Off the UI thread: the WinForms sync context is gone once the loop has ended.
         Task.Run(() => runtime.DisposeAsync().AsTask()).Wait(TimeSpan.FromSeconds(8));
         return 0;
+    }
+
+    /// <summary>Diagnostic: monitors as ddagrab sees them, their modes, and what "auto" would capture.</summary>
+    private static int ListDisplays(string[] args)
+    {
+        string? outFile = null;
+        for (int i = 0; i < args.Length - 1; i++) if (args[i] == "--out") outFile = args[i + 1];
+        var sb = new StringBuilder();
+        int code = 0;
+        try
+        {
+            var provider = new WindowsDisplayProvider();
+            var displays = provider.GetDisplays();
+            sb.AppendLine($"{displays.Count} display(s):");
+            foreach (var d in displays)
+            {
+                sb.AppendLine("  " + d.Describe());
+                sb.AppendLine($"    gpu: {d.AdapterName} | driver: {d.DriverName} | monitor: {d.MonitorName} | at {d.X},{d.Y}");
+                var modes = provider.GetModes(d.DeviceName);
+                sb.AppendLine($"    modes ({modes.Count}): {string.Join(", ", modes.Take(20))}{(modes.Count > 20 ? ", ..." : "")}");
+            }
+            foreach (var setting in new[] { "auto", "primary" })
+            {
+                var c = DisplaySelector.Choose(setting, displays);
+                sb.AppendLine($"{setting} -> {c.Display?.Describe() ?? "-"} ({c.Reason}){(c.Warning != null ? " ! " + c.Warning : "")}");
+            }
+        }
+        catch (Exception ex)
+        {
+            sb.AppendLine("ERROR: " + ex);
+            code = 2;
+        }
+        if (outFile != null)
+        {
+            File.WriteAllText(outFile, sb.ToString());
+        }
+        else
+        {
+            if (!Native.AttachConsole(-1)) Native.AllocConsole();
+            Console.OutputEncoding = Encoding.UTF8;
+            Console.WriteLine();
+            Console.Write(sb.ToString());
+        }
+        return code;
     }
 }
