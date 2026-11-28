@@ -17,6 +17,7 @@ internal sealed class DisplayWatcher : IDisposable
     private readonly System.Windows.Forms.Timer _debounce;
     private string _signature;
     private string _pendingReason = "";
+    private long _selfChangeTicks; // UTC ticks of our own last mode switch (auto-resolution)
 
     public DisplayWatcher(HostRuntime rt)
     {
@@ -32,6 +33,15 @@ internal sealed class DisplayWatcher : IDisposable
             var sig = Signature();
             _log.LogInformation("Display change ({Reason}): {Old} -> {New}", _pendingReason, _signature, sig);
             _signature = sig;
+            // Our own auto-resolution switch: the capture already (re)started on the new mode (ddagrab fails with
+            // "Output parameters changed" and restarts, or it had not started yet). Restarting again would only
+            // cause a second hiccup.
+            var self = new DateTime(Interlocked.Read(ref _selfChangeTicks), DateTimeKind.Utc);
+            if (DateTime.UtcNow - self < TimeSpan.FromSeconds(15) && _rt.Supervisor.LastStartAtUtc > self)
+            {
+                _log.LogInformation("Display change was our own resolution switch and capture already restarted on it; no extra restart");
+                return;
+            }
             _rt.Supervisor.RequestRestart("display configuration changed");
         };
 
@@ -43,6 +53,7 @@ internal sealed class DisplayWatcher : IDisposable
         };
         _poll.Start();
 
+        _rt.Displays.ModeChanged += _ => Interlocked.Exchange(ref _selfChangeTicks, DateTime.UtcNow.Ticks);
         SystemEvents.DisplaySettingsChanged += OnDisplaySettingsChanged;
         SystemEvents.SessionSwitch += OnSessionSwitch;
         SystemEvents.PowerModeChanged += OnPowerModeChanged;
