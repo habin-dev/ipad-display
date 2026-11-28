@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>iPad Display 설정</title>
+<link rel="apple-touch-icon" href="/icon-180.png">
+<style>
+  :root { color-scheme: light dark; --bg: #f5f5f7; --card: #fff; --fg: #1d1d1f; --muted: #6e6e73; --accent: #0071e3; --ok: #1a7f37; --bad: #c62828; }
+  @media (prefers-color-scheme: dark) { :root { --bg: #000; --card: #1c1c1e; --fg: #f5f5f7; --muted: #98989d; --accent: #2997ff; --ok: #3fb950; --bad: #ff6b6b; } }
+  body { margin: 0; background: var(--bg); color: var(--fg); font: 17px/1.5 -apple-system, system-ui, sans-serif; }
+  main { max-width: 760px; margin: 0 auto; padding: 24px 16px 64px; }
+  h1 { font-size: 28px; margin: 8px 0 4px; }
+  .sub { color: var(--muted); margin: 0 0 20px; }
+  .card { background: var(--card); border-radius: 14px; padding: 18px 20px; margin: 14px 0; }
+  .card h2 { font-size: 19px; margin: 0 0 8px; }
+  .step { display: inline-block; min-width: 26px; height: 26px; border-radius: 13px; background: var(--accent); color: #fff; text-align: center; font-size: 15px; line-height: 26px; margin-right: 8px; }
+  .btn { display: inline-block; background: var(--accent); color: #fff; text-decoration: none; padding: 10px 18px; border-radius: 10px; font-weight: 600; margin: 6px 6px 0 0; border: 0; font-size: 17px; }
+  .path { font-weight: 600; }
+  code, .mono { font: 14px ui-monospace, Menlo, monospace; word-break: break-all; }
+  .muted { color: var(--muted); font-size: 15px; }
+  #check.ok { color: var(--ok); font-weight: 600; } #check.bad { color: var(--bad); font-weight: 600; }
+  ol { padding-left: 22px; margin: 6px 0; } li { margin: 4px 0; }
+</style>
+</head>
+<body>
+<main>
+  <h1>iPad Display 설정</h1>
+  <p class="sub">iPad를 PC의 보조 모니터로 쓰기 위한 1회 설정입니다. 이 페이지는 iPad의 Safari에서 여세요.</p>
+
+  <div class="card">
+    <h2><span class="step">1</span>인증서 다운로드</h2>
+    <p>영상 디코딩(WebCodecs)은 HTTPS에서만 동작하므로, 이 PC가 만든 로컬 인증 기관(CA)을 iPad에 설치합니다.</p>
+    <a class="btn" href="/ca.crt">인증서 다운로드</a>
+    <p class="muted">"구성 프로파일을 다운로드하려고 합니다" → <b>허용</b>을 누르세요.</p>
+  </div>
+
+  <div class="card">
+    <h2><span class="step">2</span>프로파일 설치</h2>
+    <ol>
+      <li><span class="path">설정</span> 앱 → 상단의 <span class="path">프로파일이 다운로드됨</span><br>
+        (안 보이면 <span class="path">설정 › 일반 › VPN 및 기기 관리</span>)</li>
+      <li><span class="path">iPad Display Local CA</span> 선택 → <b>설치</b></li>
+    </ol>
+  </div>
+
+  <div class="card">
+    <h2><span class="step">3</span>인증서 신뢰 켜기 <span class="muted">(빠뜨리기 쉬움)</span></h2>
+    <ol>
+      <li><span class="path">설정 › 일반 › 정보 › 인증서 신뢰 설정</span></li>
+      <li><span class="path">iPad Display Local CA</span> 스위치를 <b>켜기</b></li>
+    </ol>
+    <p><button class="btn" id="check-btn" type="button">설치 확인</button> <span id="check"></span></p>
+  </div>
+
+  <div class="card">
+    <h2><span class="step">4</span>디스플레이 열기</h2>
+    <a class="btn" id="open" href="#">디스플레이 열기</a>
+    <p>열린 화면에서 Safari의 <b>공유</b> 버튼 → <b>홈 화면에 추가</b>를 하면 전체 화면 앱처럼 실행됩니다.</p>
+    <p class="muted">주소: <span class="mono" id="url"></span></p>
+  </div>
+
+  <div class="card">
+    <h2>참고</h2>
+    <p class="muted">CA 지문(SHA-256): <span class="mono" id="fp">…</span></p>
+    <p class="muted">이 PC의 주소: <span class="mono" id="addrs">…</span></p>
+    <p class="muted">USB-C 이더넷 어댑터로 PC와 직접 연결하면 보통 169.254.x.x 주소가 됩니다. 주소가 바뀌어도 인증서는 자동으로 갱신되며 iPad에 다시 설치할 필요는 없습니다.</p>
+  </div>
+</main>
+<script src="/setup.js?v=__BUILD_ID__"></script>
+</body>
+</html>

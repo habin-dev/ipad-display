@@ -1,0 +1,7 @@
+{
+  "name": "ipad-display-e2e",
+  "private": true,
+  "description": "End-to-end test: DevServer + headless Chromium WebCodecs",
+  "scripts": { "test": "node run-e2e.js" },
+  "devDependencies": { "playwright": "1.63.0" }
+}

@@ -1,0 +1,211 @@
+// End-to-end test: DevServer (real ffmpeg + host runtime) -> WebSocket -> headless Chromium WebCodecs.
+// Covers streaming, ffmpeg crash recovery, forced restart, host restart + client auto-reconnect,
+// late join on a sparse (mostly static) stream, decoder error recovery and HEVC -> H.264 fallback.
+//
+// Usage: node tests/e2e/run-e2e.js   (after `dotnet build`; needs ffmpeg with libx264/libx265 and Playwright)
+'use strict';
+
+const { spawn } = require('child_process');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { chromium } = require('playwright');
+
+const root = path.resolve(__dirname, '..', '..');
+const dll = path.join(root, 'tools', 'IpadDisplay.DevServer', 'bin', 'Debug', 'net8.0', 'IpadDisplay.DevServer.dll');
+const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ipad-display-e2e-'));
+const HTTP = 18180, HTTPS = 18543;
+const base = `https://127.0.0.1:${HTTPS}`;
+
+let server = null;
+let failures = 0;
+
+function startServer(extra = []) {
+  const p = spawn('dotnet', [dll, '--data', dataDir, '--http', String(HTTP), '--https', String(HTTPS), '--idle', '5', ...extra], { stdio: ['ignore', 'pipe', 'pipe'] });
+  const logFile = fs.createWriteStream(path.join(dataDir, 'server-stdout.log'), { flags: 'a' });
+  p.stdout.pipe(logFile);
+  p.stderr.pipe(logFile);
+  server = p;
+  return p;
+}
+
+async function stopServer() {
+  if (!server) return;
+  const p = server;
+  server = null;
+  p.kill('SIGTERM');
+  await new Promise(r => { p.once('exit', r); setTimeout(() => { try { p.kill('SIGKILL'); } catch { } r(); }, 5000); });
+}
+
+async function waitFor(desc, fn, timeoutMs = 15000, intervalMs = 200) {
+  const t0 = Date.now();
+  let last;
+  while (Date.now() - t0 < timeoutMs) {
+    try { last = await fn(); if (last) return last; } catch (e) { last = e; }
+    await new Promise(r => setTimeout(r, intervalMs));
+  }
+  throw new Error(`timeout waiting for ${desc} (last: ${last instanceof Error ? last.message : JSON.stringify(last)})`);
+}
+
+async function status() {
+  const r = await fetch(`http://127.0.0.1:${HTTP}/api/status`);
+  return r.json();
+}
+
+async function step(name, fn) {
+  const t0 = Date.now();
+  try {
+    await fn();
+    console.log(`  PASS  ${name} (${Date.now() - t0} ms)`);
+  } catch (e) {
+    failures++;
+    console.log(`  FAIL  ${name}: ${e.message}`);
+  }
+}
+
+const stats = page => page.evaluate(() => window.__display && window.__display.stats);
+
+async function main() {
+  if (!fs.existsSync(dll)) throw new Error(`DevServer not built: ${dll}`);
+  console.log(`data dir: ${dataDir}`);
+  startServer();
+  await waitFor('server up', async () => (await fetch(`http://127.0.0.1:${HTTP}/api/ping`)).ok);
+
+  const browser = await chromium.launch();
+  const context = await browser.newContext({ ignoreHTTPSErrors: true, viewport: { width: 1024, height: 768 }, deviceScaleFactor: 2 });
+  const page = await context.newPage();
+
+  // Preflight: the test browser itself must decode H.264 via WebCodecs, otherwise every test below
+  // would just time out. (Some Chromium headless-shell builds ship without proprietary codecs.)
+  await page.goto(`http://127.0.0.1:${HTTP}/api/ping`);
+  const support = await page.evaluate(async () => {
+    if (!('VideoDecoder' in window)) return 'no VideoDecoder';
+    const r = await VideoDecoder.isConfigSupported({ codec: 'avc1.640029' });
+    return r.supported ? 'ok' : 'avc1 unsupported';
+  }).catch(e => 'error: ' + e.message);
+  console.log(`browser: Chromium ${browser.version()}, H.264 WebCodecs: ${support}`);
+  if (support !== 'ok') throw new Error(`test browser cannot decode H.264 (${support}); use a Playwright build with proprietary codecs`);
+
+  const consoleLines = [];
+  page.on('console', m => consoleLines.push(m.text()));
+
+  await step('setup page over HTTP links to HTTPS and serves CA', async () => {
+    const p2 = await context.newPage();
+    await p2.goto(`http://127.0.0.1:${HTTP}/`);
+    await waitFor('setup link', async () => (await p2.getAttribute('#open', 'href')) === `https://127.0.0.1:${HTTPS}/`);
+    const ca = await fetch(`http://127.0.0.1:${HTTP}/ca.crt`);
+    if (ca.headers.get('content-type') !== 'application/x-x509-ca-cert') throw new Error('bad CA content type');
+    await p2.close();
+  });
+
+  await step('streams and decodes H.264', async () => {
+    await page.goto(base + '/');
+    const s = await waitFor('decoded frames', async () => { const s = await stats(page); return s && s.decoded >= 30 && s; });
+    if (!s.codec.startsWith('avc1')) throw new Error('unexpected codec ' + s.codec);
+    if (!s.hasPicture) throw new Error('no picture');
+    // Steady state: almost every received frame is decoded (no overload/resync loops).
+    const a = await stats(page);
+    await new Promise(r => setTimeout(r, 3000));
+    const b = await stats(page);
+    const rx = b.rxFrames - a.rxFrames, dec = b.decoded - a.decoded;
+    console.log(`        (3 s steady state: received ${rx}, decoded ${dec}, dropped ${b.dropped - a.dropped}, resyncs ${b.resyncs - a.resyncs})`);
+    if (rx < 60 || dec < rx * 0.9) throw new Error(`decoded ${dec} of ${rx}`);
+  });
+
+  await step('recovers after ffmpeg is killed', async () => {
+    const st = await status();
+    const before = await stats(page);
+    process.kill(st.pipeline.pid, 'SIGKILL');
+    await waitFor('new generation decoding', async () => {
+      const s = await stats(page);
+      return s.gen > before.gen && s.decoded > before.decoded + 30;
+    }, 20000);
+  });
+
+  await step('restart on request (e.g. display change)', async () => {
+    const before = await stats(page);
+    const r = await fetch(`http://127.0.0.1:${HTTP}/api/restart`, { method: 'POST' });
+    if (!r.ok) throw new Error('restart endpoint ' + r.status);
+    await waitFor('new generation', async () => { const s = await stats(page); return s.gen > before.gen && s.decoded > before.decoded + 20; }, 20000);
+  });
+
+  await step('decoder error -> rebuild + resync', async () => {
+    const before = await stats(page);
+    await page.evaluate(() => {
+      const st = window.__display.state;
+      // Garbage delta frame -> the decoder errors out; the client must rebuild it and ask for a resync.
+      st.decoder.decode(new EncodedVideoChunk({ type: 'key', timestamp: 0, data: new Uint8Array([0, 0, 0, 2, 0x65, 0xff]) }));
+    });
+    await waitFor('decoding again', async () => { const s = await stats(page); return s.decoded > before.decoded + 30; }, 15000);
+    const after = await stats(page);
+    console.log(`        (decoderErrors ${before.decoderErrors} -> ${after.decoderErrors}, resyncs ${after.resyncs})`);
+  });
+
+  await step('host restart -> client reconnects by itself', async () => {
+    const before = await stats(page);
+    await stopServer();
+    await waitFor('client notices', async () => (await stats(page)).reconnects > before.reconnects, 15000);
+    startServer();
+    await waitFor('decoding after reconnect', async () => { const s = await stats(page); return s.decoded > before.decoded + 30; }, 30000);
+  });
+  await page.close();
+  await stopServer();
+
+  // Sparse stream: one frame every 2 s (like a static desktop with dup_frames=0). A second client that joins
+  // between frames must get a picture immediately from the cached GOP, not wait for the next frame.
+  startServer(['--pattern', 'sparse']);
+  await waitFor('server up', async () => (await fetch(`http://127.0.0.1:${HTTP}/api/ping`)).ok);
+  await step('late join on sparse stream gets picture from GOP cache', async () => {
+    const a = await context.newPage();
+    await a.goto(base + '/');
+    await waitFor('first client picture', async () => (await stats(a))?.hasPicture, 20000);
+    await new Promise(r => setTimeout(r, 900));
+    const b = await context.newPage();
+    const t0 = Date.now();
+    await b.goto(base + '/');
+    await waitFor('second client picture', async () => (await stats(b))?.hasPicture, 5000, 50);
+    const ms = Date.now() - t0;
+    console.log(`        (second client had a picture after ${ms} ms; source emits a frame every 2000 ms)`);
+    if (ms > 1500) throw new Error(`took ${ms} ms`);
+    await a.close();
+    await b.close();
+  });
+  await stopServer();
+
+  // Client claims HEVC support but cannot actually decode it -> must fall back to H.264 automatically.
+  startServer();
+  await waitFor('server up', async () => (await fetch(`http://127.0.0.1:${HTTP}/api/ping`)).ok);
+  await step('HEVC failure falls back to H.264', async () => {
+    const ctx2 = await browser.newContext({ ignoreHTTPSErrors: true });
+    await ctx2.addInitScript(() => {
+      const orig = VideoDecoder.isConfigSupported.bind(VideoDecoder);
+      VideoDecoder.isConfigSupported = async cfg => (cfg.codec.startsWith('hvc1') ? { supported: true, config: cfg } : orig(cfg));
+    });
+    const p = await ctx2.newPage();
+    await p.goto(base + '/');
+    const s = await waitFor('decoding after fallback', async () => { const s = await stats(p); return s && s.decoded > 20 && s; }, 40000);
+    if (!s.codec.startsWith('avc1')) throw new Error('still on ' + s.codec);
+    const hevcBroken = await p.evaluate(() => localStorage.getItem('hevcBroken'));
+    if (hevcBroken !== '1') throw new Error('hevcBroken not remembered');
+    const logs = fs.readdirSync(path.join(dataDir, 'logs')).map(f => fs.readFileSync(path.join(dataDir, 'logs', f), 'utf8')).join('\n');
+    if (!/Stream generation \d+: hvc1\.[^ ]+ via libx265/.test(logs)) throw new Error('HEVC stream was never started');
+    await ctx2.close();
+  });
+
+  await step('client logs reach the host log', async () => {
+    const logs = fs.readdirSync(path.join(dataDir, 'logs')).map(f => fs.readFileSync(path.join(dataDir, 'logs', f), 'utf8')).join('\n');
+    if (!/\[Client [^\]]+\] .*client [0-9a-f]+ start; caps/.test(logs)) throw new Error('no client start line in host log');
+    if (!/\[Client c\d+\] .*config gen=/.test(logs)) throw new Error('no client config line (WebSocket log path) in host log');
+  });
+
+  await browser.close();
+  await stopServer();
+  console.log(failures ? `\n${failures} test(s) FAILED. Logs: ${dataDir}/logs` : `\nall e2e tests passed. Logs: ${dataDir}/logs`);
+  process.exit(failures ? 1 : 0);
+}
+
+main().catch(async e => {
+  console.error(e);
+  await stopServer();
+  process.exit(2);
+});

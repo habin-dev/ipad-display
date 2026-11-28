@@ -1,0 +1,520 @@
+// iPad Display web client.
+// WebSocket -> WebCodecs VideoDecoder -> <canvas>. Reconnects forever; recovers from decoder errors by
+// rebuilding the decoder and asking the host to replay the current GOP.
+'use strict';
+
+(() => {
+  const BUILD_ID = '__BUILD_ID__';
+  const PROTOCOL = 1;
+  const HEADER = 16;
+  const PING_MS = 2000;
+  const PONG_TIMEOUT_MS = 6500;
+  const CONNECT_TIMEOUT_MS = 5000;
+  // A GOP replay (late join / resync) legitimately bursts dozens of frames into the decoder, so only a
+  // sustained backlog counts as overload; a hard cap protects memory.
+  const OVERLOAD_QUEUE = 8;
+  const OVERLOAD_MS = 1000;
+  const HARD_QUEUE_CAP = 240;
+  const STATS_MS = 5000;
+
+  const canvas = document.getElementById('screen');
+  const ctx = canvas.getContext('2d', { alpha: false, desynchronized: true });
+  const statusEl = document.getElementById('status');
+  const statusTitle = document.getElementById('status-title');
+  const statusDetail = document.getElementById('status-detail');
+  const hud = document.getElementById('hud');
+
+  // ---------------------------------------------------------------- logging (forwarded to the host log)
+  const logQueue = [];
+  let lastLogFlush = 0;
+  function log(level, ...args) {
+    const msg = args.map(a => (a instanceof Error ? `${a.name}: ${a.message}` : typeof a === 'object' ? safeJson(a) : String(a))).join(' ');
+    (console[level] || console.log).call(console, '[display]', msg);
+    if (level === 'debug') return;
+    logQueue.push({ level, msg: `${new Date().toISOString().slice(11, 23)} ${msg}` });
+    if (logQueue.length > 300) logQueue.splice(0, logQueue.length - 300);
+    flushLogs();
+  }
+  function safeJson(o) { try { return JSON.stringify(o); } catch { return String(o); } }
+  function flushLogs() {
+    if (!logQueue.length) return;
+    if (state.ws && state.ws.readyState === WebSocket.OPEN) {
+      while (logQueue.length) send({ t: 'log', ...logQueue.shift() });
+      return;
+    }
+    // Socket down: fall back to HTTP POST at most every 5 s so problems while connecting are not lost.
+    const now = Date.now();
+    if (now - lastLogFlush < 5000) return;
+    lastLogFlush = now;
+    const batch = logQueue.splice(0, logQueue.length);
+    fetch('/api/log', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(batch), keepalive: true })
+      .catch(() => { logQueue.unshift(...batch.slice(-100)); });
+  }
+  window.addEventListener('error', e => log('error', 'window.onerror:', e.message, `${e.filename}:${e.lineno}`));
+  window.addEventListener('unhandledrejection', e => log('error', 'unhandledrejection:', e.reason && (e.reason.stack || e.reason.message || e.reason)));
+
+  // ---------------------------------------------------------------- state
+  const state = {
+    ws: null,
+    connecting: false,
+    reconnectTimer: 0,
+    reconnectDelay: 500,
+    connectTimer: 0,
+    lastPong: 0,
+    pingId: 0,
+    pingSent: new Map(),
+    rtt: 0,
+    caps: null,
+    config: null,        // last config message from host
+    gen: -1,
+    decoder: null,
+    waitingKey: true,
+    resyncAt: 0,
+    backlogSince: 0,
+    overloadAt: 0,
+    decoderErrors: 0,
+    hevcErrors: 0,
+    lastOutputAt: 0,
+    keySentAt: 0,
+    pendingFrame: null,
+    shownFrame: null,
+    rafPending: false,
+    hasPicture: false,
+    hudOn: false,
+    wakeLock: null,
+    connectedOnce: false,
+    stats: { rxFrames: 0, rxBytes: 0, decoded: 0, drawn: 0, dropped: 0, reconnects: 0, resyncs: 0 },
+    window: { t: performance.now(), rxFrames: 0, rxBytes: 0, drawn: 0 },
+    rates: { rxFps: 0, mbps: 0, drawFps: 0 },
+  };
+
+  // ---------------------------------------------------------------- status overlay
+  function setStatus(title, detail = '') {
+    statusTitle.textContent = title;
+    statusDetail.textContent = detail;
+    statusEl.classList.remove('hidden');
+    // Keep the last picture visible while reconnecting; only show a small badge over it.
+    statusEl.classList.toggle('badge', state.hasPicture);
+    statusEl.classList.toggle('center', !state.hasPicture);
+  }
+  function clearStatus() { statusEl.classList.add('hidden'); }
+
+  // ---------------------------------------------------------------- capabilities
+  async function detectCaps() {
+    const caps = { h264: false, hevc: false };
+    if (!('VideoDecoder' in window)) return caps;
+    const test = async codec => {
+      try { return !!(await VideoDecoder.isConfigSupported({ codec, optimizeForLatency: true })).supported; } catch { return false; }
+    };
+    caps.h264 = await test('avc1.640033');
+    caps.hevc = (await test('hvc1.1.6.L153.B0')) && localStorage.getItem('hevcBroken') !== '1';
+    return caps;
+  }
+
+  // ---------------------------------------------------------------- connection
+  function send(obj) {
+    const ws = state.ws;
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      try { ws.send(JSON.stringify(obj)); } catch (e) { log('warn', 'send failed', e); }
+    }
+  }
+
+  function connect(why) {
+    clearTimeout(state.reconnectTimer);
+    clearTimeout(state.connectTimer);
+    if (state.ws) { try { state.ws.onclose = null; state.ws.close(); } catch { } state.ws = null; }
+    state.connecting = true;
+    if (!state.hasPicture) setStatus('연결 중…', `${location.host}`);
+    else setStatus('재연결 중…');
+    log('info', `connecting (${why})`);
+    let ws;
+    try {
+      ws = new WebSocket(`wss://${location.host}/ws`);
+    } catch (e) {
+      log('error', 'WebSocket constructor failed', e);
+      scheduleReconnect('constructor failed');
+      return;
+    }
+    ws.binaryType = 'arraybuffer';
+    state.ws = ws;
+    state.connectTimer = setTimeout(() => {
+      if (ws.readyState !== WebSocket.OPEN) { log('warn', 'connect timeout'); dropConnection('connect timeout'); }
+    }, CONNECT_TIMEOUT_MS);
+
+    ws.onopen = () => {
+      clearTimeout(state.connectTimer);
+      state.connecting = false;
+      state.lastPong = performance.now();
+      const dpr = window.devicePixelRatio || 1;
+      send({
+        t: 'hello', protocol: PROTOCOL, buildId: BUILD_ID, codecs: state.caps, ua: navigator.userAgent,
+        screen: {
+          w: Math.round(screen.width * dpr), h: Math.round(screen.height * dpr), dpr,
+          vw: Math.round(innerWidth * dpr), vh: Math.round(innerHeight * dpr),
+          standalone: !!navigator.standalone,
+        },
+      });
+      flushLogs();
+      if (!state.hasPicture) setStatus('화면 기다리는 중…', '호스트에서 캡처를 시작하고 있습니다.');
+    };
+    ws.onmessage = ev => {
+      state.lastPong = performance.now(); // any traffic proves liveness
+      if (typeof ev.data === 'string') onControl(ev.data);
+      else onVideo(ev.data);
+    };
+    ws.onerror = () => { /* onclose follows */ };
+    ws.onclose = ev => {
+      if (state.ws !== ws) return;
+      log('info', `socket closed code=${ev.code} reason=${ev.reason || '-'}`);
+      state.ws = null;
+      scheduleReconnect(`closed ${ev.code}`);
+    };
+  }
+
+  function dropConnection(why) {
+    const ws = state.ws;
+    state.ws = null;
+    if (ws) { try { ws.onclose = null; ws.close(); } catch { } }
+    scheduleReconnect(why);
+  }
+
+  function scheduleReconnect(why) {
+    clearTimeout(state.reconnectTimer);
+    clearTimeout(state.connectTimer);
+    state.connecting = false;
+    state.stats.reconnects++;
+    const delay = state.reconnectDelay;
+    state.reconnectDelay = Math.min(5000, Math.round(state.reconnectDelay * 1.7));
+    setStatus(state.hasPicture ? '재연결 중…' : '호스트에 연결할 수 없음',
+      state.hasPicture ? '' : `${why}\n${Math.round(delay / 100) / 10}초 후 다시 시도합니다.\nPC에서 iPad Display 호스트가 실행 중인지 확인하세요.`);
+    state.reconnectTimer = setTimeout(() => connect(why), delay);
+  }
+
+  // Liveness: ping every 2 s; no traffic for ~6.5 s => assume the connection is dead and reconnect.
+  setInterval(() => {
+    const ws = state.ws;
+    if (!ws || ws.readyState !== WebSocket.OPEN) return;
+    if (performance.now() - state.lastPong > PONG_TIMEOUT_MS) {
+      log('warn', 'no traffic from host, reconnecting');
+      dropConnection('timeout');
+      return;
+    }
+    const id = ++state.pingId;
+    state.pingSent.set(id, performance.now());
+    if (state.pingSent.size > 20) state.pingSent.delete(state.pingSent.keys().next().value);
+    send({ t: 'ping', id });
+  }, PING_MS);
+
+  // ---------------------------------------------------------------- control messages
+  function onControl(text) {
+    let m;
+    try { m = JSON.parse(text); } catch { return; }
+    switch (m.t) {
+      case 'welcome':
+        state.reconnectDelay = 500;
+        if (m.buildId && m.buildId !== BUILD_ID && !BUILD_ID.startsWith('__')) maybeReload(m.buildId);
+        break;
+      case 'config':
+        onConfig(m);
+        break;
+      case 'pong': {
+        const t0 = state.pingSent.get(m.id);
+        if (t0 !== undefined) { state.rtt = performance.now() - t0; state.pingSent.delete(m.id); }
+        break;
+      }
+      case 'notice':
+        log('info', 'host notice:', m.text);
+        break;
+    }
+  }
+
+  function maybeReload(serverBuild) {
+    // Host was updated: reload once to pick up the new client (guarded against reload loops).
+    const key = 'reloadedFor';
+    if (sessionStorage.getItem(key) === serverBuild) return;
+    sessionStorage.setItem(key, serverBuild);
+    log('info', `host build ${serverBuild} != client ${BUILD_ID}, reloading`);
+    setTimeout(() => location.reload(), 200);
+  }
+
+  // ---------------------------------------------------------------- decoding
+  function b64ToBytes(b64) {
+    const bin = atob(b64);
+    const out = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+    return out;
+  }
+
+  function onConfig(m) {
+    state.config = m;
+    state.gen = m.gen;
+    log('info', `config gen=${m.gen} codec=${m.codec} encoder=${m.encoder}`);
+    createDecoder();
+  }
+
+  function closeDecoder() {
+    const d = state.decoder;
+    state.decoder = null;
+    if (d && d.state !== 'closed') { try { d.close(); } catch { } }
+  }
+
+  function createDecoder() {
+    closeDecoder();
+    const m = state.config;
+    if (!m) return;
+    state.waitingKey = true;
+    state.lastOutputAt = 0;
+    state.keySentAt = 0;
+    const decoder = new VideoDecoder({
+      output: frame => onDecoded(decoder, frame),
+      error: e => onDecoderError(decoder, e),
+    });
+    state.decoder = decoder;
+    try {
+      decoder.configure({ codec: m.codec, description: b64ToBytes(m.description), optimizeForLatency: true });
+    } catch (e) {
+      onDecoderError(decoder, e);
+    }
+  }
+
+  function onDecoderError(decoder, e) {
+    if (decoder !== state.decoder) return; // error from a decoder we already replaced
+    state.decoderErrors++;
+    const codec = state.config ? state.config.codec : '?';
+    log('error', `decoder error (${codec}):`, e && (e.message || e.name || e));
+    closeDecoder();
+    if (codec.startsWith('hvc1') || codec.startsWith('hev1')) {
+      state.hevcErrors++;
+      if (state.hevcErrors >= 2) {
+        // HEVC claimed supported but does not actually work here: remember and ask the host for H.264.
+        log('warn', 'HEVC decoding keeps failing; switching to H.264');
+        localStorage.setItem('hevcBroken', '1');
+        state.caps.hevc = false;
+        send({ t: 'hello', protocol: PROTOCOL, buildId: BUILD_ID, codecs: state.caps, ua: navigator.userAgent });
+        return;
+      }
+    }
+    const backoff = Math.min(2000, 100 * state.decoderErrors);
+    setTimeout(() => { if (!state.decoder && state.config) { createDecoder(); requestResync('decoder error'); } }, backoff);
+  }
+
+  function requestResync(reason) {
+    const now = performance.now();
+    if (now - state.resyncAt < 1000) return;
+    state.resyncAt = now;
+    state.stats.resyncs++;
+    send({ t: 'resync', reason });
+  }
+
+  function onVideo(buf) {
+    if (buf.byteLength < HEADER) return;
+    const dv = new DataView(buf);
+    if (dv.getUint8(0) !== 1) return;
+    const key = (dv.getUint8(1) & 1) === 1;
+    const gen = dv.getUint32(4, true);
+    const ts = dv.getFloat64(8, true);
+    state.stats.rxFrames++;
+    state.stats.rxBytes += buf.byteLength;
+    state.window.rxFrames++;
+    state.window.rxBytes += buf.byteLength;
+
+    const d = state.decoder;
+    if (gen !== state.gen || !d || d.state !== 'configured') { state.stats.dropped++; return; }
+    if (state.waitingKey && !key) { state.stats.dropped++; return; }
+    const q = d.decodeQueueSize;
+    if (q > OVERLOAD_QUEUE) { if (!state.backlogSince) state.backlogSince = performance.now(); } else state.backlogSince = 0;
+    if (!key && (q > HARD_QUEUE_CAP || (state.backlogSince && performance.now() - state.backlogSince > OVERLOAD_MS))) {
+      // Decoder cannot keep up: skip deltas until the next keyframe. If none comes (static desktop), the
+      // watchdog asks for a GOP replay once the decoder has drained.
+      state.stats.dropped++;
+      state.waitingKey = true;
+      state.backlogSince = 0;
+      state.overloadAt = performance.now();
+      log('warn', `decoder overloaded (queue ${q}), skipping to next keyframe`);
+      return;
+    }
+    if (key) { state.waitingKey = false; if (!state.keySentAt) state.keySentAt = performance.now(); }
+    try {
+      d.decode(new EncodedVideoChunk({ type: key ? 'key' : 'delta', timestamp: ts, data: new Uint8Array(buf, HEADER) }));
+    } catch (e) {
+      onDecoderError(d, e);
+    }
+  }
+
+  function onDecoded(decoder, frame) {
+    if (decoder !== state.decoder) { frame.close(); return; }
+    state.stats.decoded++;
+    state.lastOutputAt = performance.now();
+    state.hevcErrors = 0;
+    if (state.pendingFrame) { state.pendingFrame.close(); state.stats.dropped++; }
+    state.pendingFrame = frame;
+    if (!state.rafPending) { state.rafPending = true; requestAnimationFrame(render); }
+  }
+
+  // Watchdog: a keyframe went in but nothing came out for 3 s => decoder is wedged; rebuild it.
+  setInterval(() => {
+    const d = state.decoder;
+    if (!d) return;
+    const now = performance.now();
+    if (state.overloadAt && state.waitingKey && d.decodeQueueSize === 0 && now - state.overloadAt > 1500) {
+      state.overloadAt = 0;
+      requestResync('overload recovery');
+    }
+    if (!state.waitingKey) state.overloadAt = 0;
+    if (!state.keySentAt) return;
+    const ref = Math.max(state.lastOutputAt, state.keySentAt);
+    if (state.lastOutputAt === 0 && now - state.keySentAt > 3000) {
+      onDecoderError(d, new Error('no decoder output 3 s after keyframe'));
+    } else if (d.decodeQueueSize > 0 && now - ref > 3000) {
+      onDecoderError(d, new Error(`decoder stalled with ${d.decodeQueueSize} queued`));
+    }
+  }, 1000);
+
+  // ---------------------------------------------------------------- rendering
+  let lastCanvasW = 0, lastCanvasH = 0;
+  function sizeCanvas() {
+    const dpr = window.devicePixelRatio || 1;
+    const w = Math.round(canvas.clientWidth * dpr);
+    const h = Math.round(canvas.clientHeight * dpr);
+    if (w !== lastCanvasW || h !== lastCanvasH) {
+      canvas.width = w; canvas.height = h;
+      lastCanvasW = w; lastCanvasH = h;
+      ctx.fillStyle = '#000';
+      ctx.fillRect(0, 0, w, h);
+      return true;
+    }
+    return false;
+  }
+
+  function draw(frame) {
+    const cw = canvas.width, ch = canvas.height;
+    const fw = frame.displayWidth, fh = frame.displayHeight;
+    const scale = Math.min(cw / fw, ch / fh);
+    // Snap to 1:1 when within 1 % so a matching resolution is pixel-exact (text sharpness).
+    const s = Math.abs(scale - 1) < 0.01 ? 1 : scale;
+    const dw = Math.round(fw * s), dh = Math.round(fh * s);
+    const dx = Math.floor((cw - dw) / 2), dy = Math.floor((ch - dh) / 2);
+    ctx.imageSmoothingEnabled = s !== 1;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(frame, dx, dy, dw, dh);
+  }
+
+  function render() {
+    state.rafPending = false;
+    const f = state.pendingFrame;
+    if (!f) return;
+    state.pendingFrame = null;
+    sizeCanvas();
+    try { draw(f); } catch (e) { log('error', 'draw failed', e); }
+    if (state.shownFrame) state.shownFrame.close();
+    state.shownFrame = f;
+    state.stats.drawn++;
+    state.window.drawn++;
+    if (!state.hasPicture) { state.hasPicture = true; }
+    if (!state.connecting && state.ws && state.ws.readyState === WebSocket.OPEN) clearStatus();
+  }
+
+  function redraw() {
+    sizeCanvas();
+    if (state.shownFrame) { try { draw(state.shownFrame); } catch { } }
+  }
+  window.addEventListener('resize', () => requestAnimationFrame(redraw));
+  if (window.visualViewport) visualViewport.addEventListener('resize', () => requestAnimationFrame(redraw));
+
+  // ---------------------------------------------------------------- lifecycle (sleep/wake, app switching)
+  async function keepAwake() {
+    try {
+      if ('wakeLock' in navigator && document.visibilityState === 'visible' && !state.wakeLock) {
+        state.wakeLock = await navigator.wakeLock.request('screen');
+        state.wakeLock.addEventListener('release', () => { state.wakeLock = null; });
+      }
+    } catch (e) {
+      log('debug', 'wake lock unavailable', e);
+    }
+  }
+
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState !== 'visible') return;
+    log('info', 'became visible');
+    keepAwake();
+    const ws = state.ws;
+    if (!ws || ws.readyState > WebSocket.OPEN) {
+      state.reconnectDelay = 500;
+      connect('visible');
+    } else if (ws.readyState === WebSocket.OPEN) {
+      // The socket may be a zombie after iPadOS suspended us; a quick ping settles it.
+      state.lastPong = Math.min(state.lastPong, performance.now() - PONG_TIMEOUT_MS + 2500);
+      send({ t: 'ping', id: ++state.pingId });
+      if (state.decoder) requestResync('visible');
+    }
+  });
+  window.addEventListener('pageshow', e => { if (e.persisted) connect('pageshow'); });
+  window.addEventListener('online', () => { state.reconnectDelay = 500; if (!state.ws) connect('online'); });
+  document.addEventListener('touchstart', () => keepAwake(), { passive: true });
+
+  // HUD: three-finger tap (or "h" on a keyboard) toggles the stats overlay.
+  document.addEventListener('touchstart', e => { if (e.touches.length === 3) toggleHud(); }, { passive: true });
+  document.addEventListener('keydown', e => { if (e.key === 'h') toggleHud(); });
+  function toggleHud() { state.hudOn = !state.hudOn; hud.classList.toggle('hidden', !state.hudOn); }
+  document.addEventListener('gesturestart', e => e.preventDefault());
+
+  // ---------------------------------------------------------------- stats
+  setInterval(() => {
+    const now = performance.now();
+    const dt = (now - state.window.t) / 1000;
+    state.rates.rxFps = state.window.rxFrames / dt;
+    state.rates.mbps = state.window.rxBytes * 8 / dt / 1e6;
+    state.rates.drawFps = state.window.drawn / dt;
+    state.window = { t: now, rxFrames: 0, rxBytes: 0, drawn: 0 };
+    if (state.hudOn) {
+      const c = state.config;
+      const f = state.shownFrame;
+      hud.textContent = [
+        `codec   ${c ? c.codec : '-'}  (${c ? c.encoder : '-'})  gen ${state.gen}`,
+        `frame   ${f ? `${f.displayWidth}x${f.displayHeight}` : '-'}  canvas ${canvas.width}x${canvas.height}`,
+        `rx      ${state.rates.rxFps.toFixed(1)} fps  ${state.rates.mbps.toFixed(1)} Mbit/s`,
+        `draw    ${state.rates.drawFps.toFixed(1)} fps   rtt ${state.rtt.toFixed(1)} ms`,
+        `decoder ${state.decoder ? state.decoder.state : 'none'} q=${state.decoder ? state.decoder.decodeQueueSize : 0} errors ${state.decoderErrors}`,
+        `dropped ${state.stats.dropped}  resyncs ${state.stats.resyncs}  reconnects ${state.stats.reconnects}`,
+        `build   ${BUILD_ID}`,
+      ].join('\n');
+    }
+  }, 1000);
+
+  setInterval(() => {
+    const f = state.shownFrame;
+    send({
+      t: 'stats', rxFps: +state.rates.rxFps.toFixed(1), drawFps: +state.rates.drawFps.toFixed(1), mbps: +state.rates.mbps.toFixed(2),
+      rtt: +state.rtt.toFixed(1), decodeQueue: state.decoder ? state.decoder.decodeQueueSize : -1,
+      frame: f ? `${f.displayWidth}x${f.displayHeight}` : null, canvas: `${canvas.width}x${canvas.height}`,
+      ...state.stats, decoderErrors: state.decoderErrors,
+    });
+  }, STATS_MS);
+
+  // Exposed for automated tests and for debugging from a desktop browser console.
+  window.__display = { state, get stats() { return { ...state.stats, gen: state.gen, codec: state.config && state.config.codec, rtt: state.rtt, decoderErrors: state.decoderErrors, hasPicture: state.hasPicture }; } };
+
+  // ---------------------------------------------------------------- start
+  async function start() {
+    if (!window.isSecureContext) {
+      setStatus('보안 연결이 아닙니다', 'https:// 주소로 접속해야 합니다.\nPC의 설정 페이지(http://PC주소:8080/setup)에서 인증서를 설치하세요.');
+      log('error', 'not a secure context: ' + location.href);
+      return;
+    }
+    if (!('VideoDecoder' in window)) {
+      setStatus('이 브라우저는 WebCodecs를 지원하지 않습니다', 'iPadOS 16.4 이상의 Safari가 필요합니다.');
+      log('error', 'VideoDecoder not available: ' + navigator.userAgent);
+      return;
+    }
+    state.caps = await detectCaps();
+    log('info', `client ${BUILD_ID} start; caps h264=${state.caps.h264} hevc=${state.caps.hevc}; standalone=${!!navigator.standalone}; dpr=${devicePixelRatio}; ${innerWidth}x${innerHeight}`);
+    if (!state.caps.h264 && !state.caps.hevc) {
+      setStatus('H.264/HEVC 디코딩을 사용할 수 없습니다', navigator.userAgent);
+      return;
+    }
+    sizeCanvas();
+    keepAwake();
+    connect('start');
+  }
+  start();
+})();

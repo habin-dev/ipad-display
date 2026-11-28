@@ -1,1 +1,234 @@
 # ipad-display
+
+iPad Pro 13" (M4)를 Windows 데스크톱의 보조 모니터로 쓰기 위한 개인용 프로그램입니다.
+Mac 없이 쓸 수 있도록 iPad 쪽은 Safari 웹 앱(홈 화면에 추가하는 PWA)입니다.
+
+```
+Windows 호스트 (C# .NET 8 트레이 앱)                                     iPad (Safari PWA)
+┌──────────────────────────────────────────────────────────┐        ┌───────────────────────────┐
+│ ffmpeg: ddagrab(GPU, dup_frames=0) → NVENC/AMF/QSV/x264  │        │ WebSocket                 │
+│        → FLV(stdout)                                     │        │   → WebCodecs VideoDecoder│
+│ FlvReader → StreamHub(GOP 캐시) → 클라이언트별 송신 큐   │─ wss ─▶│   → <canvas>              │
+│ Kestrel: HTTP 8080(인증서 설치) / HTTPS 8443(앱 + /ws)   │◀─ ping/로그/통계 ─│ 자동 재연결 │
+│ 감시기: ffmpeg 재시작, 디스플레이 변경, 인코더 폴백      │        └───────────────────────────┘
+└──────────────────────────────────────────────────────────┘
+```
+
+## 현재 상태
+
+| 단계 | 내용 | 상태 |
+|---|---|---|
+| **P0** | 현재 모니터 미러링 + 자동 복구 | **구현 완료** (Windows/iPad 실기 테스트 전) |
+| P1 | 가상 디스플레이(IddCx VDD)로 확장, 2752x2064 | 예정 (`OutputIndex` 설정으로 캡처 대상 모니터 지정 가능) |
+| P2 | 터치 (탭=클릭, 두 손가락=스크롤, 길게 누르기=우클릭) | 예정 |
+| P3 | 애플 펜슬 (필압·기울기·호버, `InjectSyntheticPointerInput` PT_PEN) | 예정 |
+| P4 | 트레이 UI, 화질 프리셋, 120Hz 실험 | 예정 (트레이 메뉴는 P0에 최소 기능만 있음) |
+
+이 저장소의 개발 환경(Linux)에서 확인한 것:
+
+- 전체 솔루션 빌드(Windows 트레이 앱 포함), `win-x64` 자체 포함 단일 exe publish 성공
+- 단위 테스트 34개 (FLV 파서, 코덱 문자열, 혼잡 제어, GOP 재전송, 인증서 체인, 설정, ffmpeg 명령 구성)
+- **종단 간 테스트**: 실제 ffmpeg(libx264/libx265) → 호스트 → WebSocket → 헤드리스 Chromium WebCodecs 디코딩.
+  ffmpeg 강제 종료 복구, 재시작 요청, 디코더 오류 복구, 호스트 재시작 후 자동 재연결,
+  정적 화면 중간 참여(GOP 캐시), HEVC 실패 시 H.264 자동 전환, 클라이언트 로그 수집까지 9개 시나리오 통과
+
+확인하지 **못한** 것 (실기에서 확인 필요): ddagrab 캡처, NVENC/AMF/QSV 인코더 인자, iPad Safari의 WebCodecs(특히 HEVC),
+Windows 트레이/방화벽/세션 잠금 동작. 문제가 생기면 아래 [로그 수집](#로그-수집)으로 zip을 만들어 주세요.
+
+### 기획에서 바뀐 점
+
+- **ffmpeg 출력: Annex-B 대신 FLV.** `dup_frames=0`이면 화면이 멈춰 있을 때 새 프레임이 나오지 않는데,
+  Annex-B 스트림에서는 다음 프레임의 시작 코드가 와야 이전 프레임이 끝난 것을 알 수 있습니다.
+  그러면 마지막 변경(예: 방금 입력한 글자)이 다음 변경 때까지 iPad에 안 나타납니다.
+  FLV는 프레임마다 길이와 키프레임 플래그를 붙여 즉시 기록하므로 인코딩되자마자 전송됩니다
+  (H.264는 표준 FLV, HEVC는 enhanced FLV → ffmpeg 6.1 이상 필요). 디코더에는 avcC/hvcC를 description으로 넘깁니다.
+- **GOP 캐시.** 정적인 화면에서는 키프레임이 오래 안 올 수 있으므로, 호스트가 마지막 키프레임부터의 프레임을 보관했다가
+  새로 접속한 클라이언트나 혼잡 후 복구 중인 클라이언트에 바로 보냅니다 (명세의 "다음 키프레임까지 버림"은 그대로 하되,
+  0.7초 안에 키프레임이 안 오면 캐시로 복구).
+- **HTTP 포트(8080) 추가.** 인증서를 설치하기 전에는 HTTPS를 신뢰할 수 없으므로, 설치 안내 페이지와 CA 인증서만 HTTP로 제공합니다.
+
+## 준비물
+
+- Windows 10 1809 이상 / Windows 11 (64비트)
+- **ffmpeg 6.1 이상**, `ddagrab` 필터 포함 빌드. 예: <https://www.gyan.dev/ffmpeg/builds/> 의 `ffmpeg-release-essentials.zip`
+- iPadOS 16.4 이상 (WebCodecs). HEVC는 iPad에서 실제로 디코딩되는지 자동 확인 후 안 되면 H.264로 전환합니다.
+- (유선) iPad용 USB-C 이더넷 어댑터 + LAN 케이블
+- (직접 빌드할 경우) .NET 8 SDK
+
+## 빌드
+
+### 방법 A: GitHub Actions 결과물 받기
+
+브랜치에 push하면 `.github/workflows/ci.yml`이 실행되어 `IpadDisplay-win-x64` 아티팩트(`IpadDisplay.exe` + `scripts/*.ps1`)를 만듭니다.
+GitHub 저장소의 **Actions** 탭 → 해당 실행 → **Artifacts**에서 내려받으세요.
+
+### 방법 B: PC에서 직접 빌드
+
+```powershell
+git clone https://github.com/habin-dev/ipad-display.git
+cd ipad-display
+.\scripts\publish.ps1
+```
+
+`dist\IpadDisplay.exe` 하나가 생깁니다 (.NET 런타임 포함, 설치 불필요).
+서명되지 않은 exe라서 처음 실행 시 SmartScreen이 막으면 **추가 정보 → 실행**을 누르세요.
+
+## 실행 방법
+
+1. **ffmpeg 배치**: `ffmpeg.exe`를 `IpadDisplay.exe`와 같은 폴더에 두세요.
+   (또는 `%LOCALAPPDATA%\IpadDisplay\ffmpeg\bin\ffmpeg.exe`, PATH, 또는 `config.json`의 `FfmpegPath`)
+2. **실행**: `IpadDisplay.exe`를 실행하면 알림 영역(트레이)에 모니터 모양 아이콘이 생깁니다.
+   - 아이콘 색: 파랑=대기, 노랑=캡처 시작 중, 초록=전송 중, 주황=복구 중, 빨강=ffmpeg 문제
+   - 처음 실행 시 Windows 방화벽 창이 뜨면 **개인 네트워크** 허용
+3. **방화벽(유선 직결 시 필수)**: USB-C 이더넷으로 PC와 iPad를 직접 연결하면 Windows가 그 연결을
+   "식별되지 않은 네트워크(공용)"로 분류해서 막습니다. 관리자 PowerShell에서 한 번 실행하세요.
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File .\scripts\allow-firewall.ps1
+   ```
+4. **iPad 설정(1회)**: iPad Safari에서 `http://<PC 주소>:8080/setup` 을 엽니다.
+   PC 주소는 트레이 아이콘 우클릭 → **iPad 접속 주소**에 나옵니다 (클릭하면 복사).
+   페이지 안내대로:
+   1. 인증서 다운로드 → 허용
+   2. 설정 → 프로파일이 다운로드됨 → 설치
+   3. **설정 › 일반 › 정보 › 인증서 신뢰 설정 → "iPad Display Local CA" 켜기** (빠뜨리기 쉬움) → "설치 확인" 버튼으로 확인
+   4. 디스플레이 열기 → Safari 공유 버튼 → **홈 화면에 추가**
+5. 이후에는 홈 화면의 **iPad Display** 아이콘만 누르면 됩니다. PC가 꺼져 있거나 호스트가 재시작되어도 자동으로 다시 연결합니다.
+
+> 화면 자동 잠금을 막으려고 Wake Lock을 요청하지만, iPadOS 버전에 따라 홈 화면 앱에서 동작하지 않을 수 있습니다.
+> 그럴 땐 설정 › 디스플레이 및 밝기 › 자동 잠금 을 조정하세요.
+
+### 유선 연결 (USB-C 이더넷)
+
+- PC와 iPad를 **공유기 없이 직접** 연결하면 DHCP가 없어 양쪽이 잠시 후 `169.254.x.x` 주소를 자동으로 받습니다 (최대 1분 정도).
+  트레이의 접속 주소 목록에 `169.254...` 항목이 나타나면 그 주소로 접속하세요.
+- 주소가 바뀌어도 서버 인증서는 자동으로 다시 발급되며 iPad에 다시 설치할 필요는 없습니다 (CA는 그대로).
+- 주소가 매번 바뀌는 게 불편하면 양쪽에 고정 IP를 지정하세요. 예: PC 이더넷 어댑터 `10.10.10.1/24`, iPad(설정 › 이더넷) `10.10.10.2/24`.
+- 공유기에 같이 연결하는 경우는 Wi-Fi와 같은 방식으로 PC의 LAN 주소를 쓰면 됩니다.
+
+### 실행 옵션
+
+```
+IpadDisplay.exe                 트레이 앱 (일반 사용)
+IpadDisplay.exe --console       콘솔 창에 로그를 실시간 출력 (문제 확인용)
+IpadDisplay.exe --data <폴더>   데이터 폴더 변경 (기본 %LOCALAPPDATA%\IpadDisplay)
+```
+
+## 설정 (`%LOCALAPPDATA%\IpadDisplay\config.json`)
+
+처음 실행 시 기본값으로 생성됩니다. 트레이 메뉴 → **설정 파일 열기**. 수정 후에는 앱을 재실행하세요.
+파일이 깨져 있으면 기본값으로 실행하고 로그에 경고를 남깁니다 (파일은 건드리지 않음).
+
+| 키 | 기본값 | 설명 |
+|---|---|---|
+| `HttpPort` / `HttpsPort` | 8080 / 8443 | 설정 페이지 / 디스플레이 포트 |
+| `FfmpegPath` | `""` | 비우면 자동 탐색 |
+| `Codec` | `auto` | `auto`(iPad와 인코더가 되면 HEVC, 아니면 H.264), `hevc`, `h264` |
+| `Encoder` | `auto` | 특정 인코더 강제. 예: `h264_nvenc` |
+| `OutputIndex` | 0 | 캡처할 모니터 (ddagrab `output_idx`). P1에서 가상 디스플레이 번호로 바꿈 |
+| `FrameRate` | 60 | 최대 프레임레이트 |
+| `BitrateMbps` | 30 | 비트레이트 상한 (화질 모드는 고정 품질 + 상한) |
+| `Quality` | 20 | 고정 품질 값(cq/crf). 낮을수록 선명하고 커짐 |
+| `GopSeconds` | 1.0 | 키프레임 간격(초) |
+| `IdleStopSeconds` | 30 | 클라이언트가 모두 끊기고 이 시간이 지나면 ffmpeg 중지 |
+| `StallRestartSeconds` | 90 | 클라이언트가 있는데 이 시간 동안 프레임이 없으면 ffmpeg 재시작 (0=끔) |
+| `MaxQueueDelayMs` / `MaxQueueBytes` | 150 / 6MB | 혼잡 판단 기준. 넘으면 다음 키프레임까지 프레임 버림 |
+| `EncoderArgs` | `{}` | 인코더별 튜닝 인자 교체. 예: `{"h264_nvenc": "-preset p1 -tune ull -rc cbr -b:v 40M"}` |
+| `LanOnly` | true | 사설/링크로컬/루프백 주소에서 온 접속만 허용 |
+| `LogLevel` | `Information` | `Debug`로 바꾸면 더 자세히 기록 |
+| `LogRetentionDays` | 7 | 로그 보관 일수 |
+
+## 자동 복구 동작
+
+| 상황 | 동작 |
+|---|---|
+| ffmpeg가 죽음 | 즉시 재시작. 짧은 시간 안에 반복 실패하면 0.5초→30초 지수 백오프, 끝없이 재시도 |
+| 같은 인코더가 3번 연속 시작 실패 | 그 인코더를 10분간 제외하고 다음 인코더로 (NVENC → AMF → QSV → x264, 각각 GPU 직결/다운로드 방식) |
+| 해상도·배치·주사율 변경 | `DisplaySettingsChanged` 이벤트 + 2초 폴링으로 감지 → 1.5초 디바운스 후 재시작 |
+| 잠금 해제, 절전 복귀 | 인코더를 우선순위대로 다시 테스트하며 재시작 |
+| 15초 안에 첫 프레임이 없음 / 클라이언트가 있는데 90초간 프레임 없음 | ffmpeg 재시작 |
+| 호스트 비정상 종료 | Job Object로 ffmpeg도 함께 종료 (고아 프로세스가 GPU를 붙잡지 않게) |
+| 네트워크 주소 변경 | 서버 인증서 자동 재발급 (CA 유지, iPad 재설치 불필요) |
+| 네트워크 혼잡 | 대기 큐가 150ms/6MB를 넘으면 큐를 비우고 다음 키프레임까지 버림. 0.7초 안에 키프레임이 없으면 GOP 캐시로 즉시 복구 |
+| iPad: 연결 끊김/무응답 | 2초마다 ping, 6.5초 무응답이면 재연결 (0.5초→5초 백오프, 무한 재시도). 마지막 화면은 계속 표시 |
+| iPad: 디코더 오류/멈춤 | 디코더 재생성 + 호스트에 재동기화 요청. HEVC가 반복 실패하면 H.264로 전환하고 기억 |
+| iPad: 앱 전환 후 복귀 | 연결 상태 확인 후 필요하면 즉시 재연결, 화면 재동기화 |
+| 호스트 업데이트 | iPad 앱이 버전 차이를 감지해 한 번 자동 새로고침 |
+
+## 로그 수집
+
+문제가 생기면 **트레이 아이콘 우클릭 → 진단 정보 저장 (바탕화면에 zip)** 을 눌러 생긴 zip을 보내 주세요.
+들어 있는 것: 최근 3일 로그, `config.json`, 현재 상태(`status.json`), ffmpeg 버전/경로, 인코더 테스트 결과,
+네트워크 주소, 모니터 구성.
+
+| 무엇 | 어디서 |
+|---|---|
+| 호스트 로그 | `%LOCALAPPDATA%\IpadDisplay\logs\host-YYYYMMDD.log` (트레이 → 로그 폴더 열기). ffmpeg 출력과 **iPad 쪽 로그도 같은 파일에 `[Client cN]`으로 기록**됩니다 (Mac 없이 iPad 오류 확인 가능) |
+| 실시간 로그 | `IpadDisplay.exe --console` |
+| 현재 상태 | PC 브라우저에서 `http://localhost:8080/api/status` (트레이 → 상태 보기). 파이프라인 상태, 사용 중인 인코더와 ffmpeg 명령줄, fps/비트레이트, 클라이언트별 전송/버림/혼잡 횟수, iPad가 보낸 통계 |
+| iPad 화면 통계 | iPad에서 **세 손가락 탭**으로 HUD 표시 (코덱, 해상도, 수신 fps, Mbit/s, RTT, 버린 프레임, 재연결 횟수) |
+| 트레이 앱이 아예 안 뜰 때 | `powershell -ExecutionPolicy Bypass -File .\scripts\collect-logs.ps1 [-FfmpegPath C:\ffmpeg\bin\ffmpeg.exe]` → 로그, GPU/모니터/네트워크/방화벽 정보, 인코더별 2초 캡처 테스트 결과를 바탕화면 zip으로 저장 |
+
+로그에서 먼저 볼 줄:
+
+- `ffmpeg: ... — ffmpeg version ...`, `ffmpeg encoders available: ...` — ffmpeg 탐지
+- `Encoder ... works` / `Encoder ... not usable: <이유>` — 인코더 자동 선택 결과
+- `Starting capture #N with <인코더>: ffmpeg <전체 명령줄>` — 그대로 복사해 직접 실행해 볼 수 있음 (끝의 `pipe:1`을 `test.flv`로 바꾸면 파일로 저장)
+- `Stream generation N: <코덱> via <인코더>` — 스트림 (재)시작
+- `ffmpeg stopped (...)`, `Display change ...`, `Restart requested: ...` — 복구 동작
+- `[Client cN] ...` — iPad 쪽 이벤트(연결, 디코더 오류, HEVC 전환 등)와 60초마다 통계
+
+## 문제 해결
+
+| 증상 | 확인할 것 |
+|---|---|
+| iPad에서 `:8080/setup`이 안 열림 | PC 주소가 맞는지, 방화벽(`allow-firewall.ps1`), 같은 네트워크인지 |
+| "설치 확인"이 ✗ | 3단계 "인증서 신뢰 설정"을 켰는지. 켠 뒤 Safari를 완전히 닫았다가 다시 열기 |
+| "보안 연결이 아닙니다" | `https://...:8443/` 로 열었는지 (홈 화면 아이콘은 https 주소에서 추가해야 함) |
+| "호스트에 연결할 수 없음" | 호스트 실행 여부, 포트 8443 방화벽, PC 주소 변경 여부 |
+| 트레이가 빨간색 | ffmpeg 경로/버전. `ddagrab`이 없는 빌드면 6.1 이상 essentials/full 빌드로 교체 |
+| 화면이 안 나오고 주황색 반복 | 로그의 `not usable:` 이유 확인. `Encoder`를 `libx264`로 강제해 캡처 자체가 되는지 확인 |
+| 글자가 흐림 | `Quality`를 낮추기(예: 16), `BitrateMbps` 올리기. 미러링에서는 PC 해상도와 iPad 비율(4:3)이 달라 스케일링됨 → P1 가상 디스플레이에서 2752x2064 1:1로 해결 예정 |
+
+## 개발
+
+```
+src/IpadDisplay.Core/          공통 런타임 (net8.0): ffmpeg 감독, FLV 파서, 스트림 허브, 웹 서버, 인증서, 로깅
+  wwwroot/                     iPad 웹 클라이언트 (어셈블리에 포함됨)
+src/IpadDisplay.Host/          Windows 트레이 앱 (net8.0-windows): 트레이, 디스플레이 감시, Job Object
+tools/IpadDisplay.DevServer/   크로스플랫폼 개발 서버: 테스트 패턴(lavfi) + libx264/libx265
+tests/IpadDisplay.Tests/       xunit 단위 테스트
+tests/e2e/run-e2e.js           Playwright 종단 간 테스트
+scripts/                       publish / 방화벽 / 오프라인 로그 수집 (PowerShell)
+```
+
+```bash
+dotnet build IpadDisplay.sln          # Linux/macOS에서도 Windows 트레이 앱까지 빌드됨 (EnableWindowsTargeting)
+dotnet test tests/IpadDisplay.Tests
+```
+
+```bash
+cd tests/e2e && npm install && npx playwright install chromium && node run-e2e.js
+```
+
+Windows 없이 웹 클라이언트 작업하기 (ffmpeg 필요):
+
+```bash
+dotnet run --project tools/IpadDisplay.DevServer -- --pattern moving --size 2752x2064 --www src/IpadDisplay.Core/wwwroot
+```
+
+`--www`를 주면 내장 파일 대신 폴더의 파일을 제공하므로 수정 후 새로고침만 하면 됩니다.
+`--pattern sparse`는 2초마다 한 프레임만 내보내 `dup_frames=0`의 정적 화면을 흉내 냅니다.
+
+### 프로토콜 요약
+
+- 바이너리(호스트→iPad): 16바이트 헤더 `[type=1][flags bit0=key][reserved 2][generation u32 LE][timestamp µs f64 LE]` + 길이 접두 NAL 유닛
+- 텍스트 JSON: 호스트→iPad `welcome`, `config`(codec, description=avcC/hvcC base64, gen), `pong` /
+  iPad→호스트 `hello`(지원 코덱, 화면 크기), `ping`, `resync`, `stats`, `log`
+- P2/P3 입력 이벤트는 같은 WebSocket의 텍스트(또는 바이너리) 메시지로 추가할 예정입니다.
+
+## 보안 참고
+
+개인 LAN용입니다. 인증이 없으므로 같은 네트워크에 있는 기기는 화면을 볼 수 있습니다
+(`LanOnly`로 공인 IP 접속은 차단). 신뢰할 수 없는 네트워크(공용 Wi-Fi 등)에서는 실행하지 마세요.
+로컬 CA의 개인 키는 `%LOCALAPPDATA%\IpadDisplay\certs\ca.pfx`에 있으며, 이 파일이 유출되면 iPad가 신뢰하는 인증서를
+만들 수 있으므로 공유하지 마세요 (진단 zip에는 포함되지 않습니다). iPad에서 CA를 지우려면 설정 › 일반 › VPN 및 기기 관리에서 프로파일을 삭제하세요.

@@ -1,0 +1,131 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
+namespace IpadDisplay.Core.Config;
+
+/// <summary>
+/// User-editable settings, stored as config.json in the data directory.
+/// Missing fields fall back to the defaults below; unknown fields are ignored.
+/// </summary>
+public sealed class HostOptions
+{
+    /// <summary>Plain HTTP port. Only serves the certificate setup page and the CA certificate.</summary>
+    public int HttpPort { get; set; } = 8080;
+
+    /// <summary>HTTPS + WebSocket port used by the iPad client.</summary>
+    public int HttpsPort { get; set; } = 8443;
+
+    /// <summary>Full path to ffmpeg(.exe). Empty = auto-detect (next to the exe, data dir, then PATH).</summary>
+    public string FfmpegPath { get; set; } = "";
+
+    /// <summary>"auto" (HEVC if the iPad and an encoder support it, else H.264), "hevc" or "h264".</summary>
+    public string Codec { get; set; } = "auto";
+
+    /// <summary>"auto" or an exact ffmpeg encoder name (e.g. "h264_nvenc") to force it.</summary>
+    public string Encoder { get; set; } = "auto";
+
+    /// <summary>ddagrab output_idx: which monitor to capture (0 = first output of the adapter).</summary>
+    public int OutputIndex { get; set; } = 0;
+
+    /// <summary>Capture frame rate cap.</summary>
+    public int FrameRate { get; set; } = 60;
+
+    /// <summary>Bitrate cap in Mbit/s (quality mode is constant-quality with this as the ceiling).</summary>
+    public int BitrateMbps { get; set; } = 30;
+
+    /// <summary>Constant-quality target (lower = sharper, bigger). Mapped to cq/crf/qp of the chosen encoder.</summary>
+    public int Quality { get; set; } = 20;
+
+    /// <summary>Keyframe interval in seconds.</summary>
+    public double GopSeconds { get; set; } = 1.0;
+
+    /// <summary>Stop ffmpeg this many seconds after the last client disconnects.</summary>
+    public int IdleStopSeconds { get; set; } = 30;
+
+    /// <summary>
+    /// If clients are connected and no frame arrived for this long, restart ffmpeg (guards against a hung
+    /// capture; with dup_frames=0 a static desktop legitimately produces no frames, so keep this generous).
+    /// 0 disables.
+    /// </summary>
+    public int StallRestartSeconds { get; set; } = 90;
+
+    /// <summary>Congestion: when a client's unsent video exceeds this age (ms), drop until next keyframe.</summary>
+    public int MaxQueueDelayMs { get; set; } = 150;
+
+    /// <summary>Congestion: when a client's unsent video exceeds this many bytes, drop until next keyframe.</summary>
+    public int MaxQueueBytes { get; set; } = 6 * 1024 * 1024;
+
+    /// <summary>Per-encoder argument overrides: encoder name -> extra args replacing the built-in tuning args.</summary>
+    public Dictionary<string, string> EncoderArgs { get; set; } = new();
+
+    /// <summary>Only accept connections from loopback / private / link-local addresses.</summary>
+    public bool LanOnly { get; set; } = true;
+
+    /// <summary>Minimum log level: Trace, Debug, Information, Warning, Error.</summary>
+    public string LogLevel { get; set; } = "Information";
+
+    /// <summary>Days of log files to keep.</summary>
+    public int LogRetentionDays { get; set; } = 7;
+
+    internal static readonly JsonSerializerOptions JsonOptions = new()
+    {
+        WriteIndented = true,
+        PropertyNameCaseInsensitive = true,
+        ReadCommentHandling = JsonCommentHandling.Skip,
+        AllowTrailingCommas = true,
+        DefaultIgnoreCondition = JsonIgnoreCondition.Never,
+    };
+
+    public static HostOptions LoadOrCreate(string path, Action<string>? warn = null)
+    {
+        HostOptions options;
+        if (File.Exists(path))
+        {
+            try
+            {
+                options = JsonSerializer.Deserialize<HostOptions>(File.ReadAllText(path), JsonOptions) ?? new HostOptions();
+            }
+            catch (Exception ex)
+            {
+                // Never refuse to start because of a typo: keep the broken file for the user and use defaults.
+                warn?.Invoke($"config.json could not be parsed ({ex.Message}); using defaults. The file was left untouched.");
+                return new HostOptions().Normalize();
+            }
+        }
+        else
+        {
+            options = new HostOptions();
+            try
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+                File.WriteAllText(path, JsonSerializer.Serialize(options, JsonOptions));
+            }
+            catch (Exception ex)
+            {
+                warn?.Invoke($"Could not write default config to {path}: {ex.Message}");
+            }
+        }
+        return options.Normalize();
+    }
+
+    public HostOptions Normalize()
+    {
+        Codec = (Codec ?? "auto").Trim().ToLowerInvariant();
+        if (Codec is not ("auto" or "hevc" or "h264")) Codec = "auto";
+        Encoder = string.IsNullOrWhiteSpace(Encoder) ? "auto" : Encoder.Trim();
+        FrameRate = Math.Clamp(FrameRate, 1, 240);
+        BitrateMbps = Math.Clamp(BitrateMbps, 1, 500);
+        Quality = Math.Clamp(Quality, 0, 51);
+        GopSeconds = Math.Clamp(GopSeconds, 0.25, 10);
+        IdleStopSeconds = Math.Max(0, IdleStopSeconds);
+        StallRestartSeconds = Math.Max(0, StallRestartSeconds);
+        MaxQueueDelayMs = Math.Clamp(MaxQueueDelayMs, 20, 5000);
+        MaxQueueBytes = Math.Clamp(MaxQueueBytes, 256 * 1024, 256 * 1024 * 1024);
+        LogRetentionDays = Math.Clamp(LogRetentionDays, 1, 365);
+        EncoderArgs ??= new();
+        FfmpegPath ??= "";
+        return this;
+    }
+
+    public string ToJson() => JsonSerializer.Serialize(this, JsonOptions);
+}
