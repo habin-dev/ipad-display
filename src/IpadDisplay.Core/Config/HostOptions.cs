@@ -42,6 +42,12 @@ public sealed class HostOptions
     /// </summary>
     public bool AllowInput { get; set; } = true;
 
+    /// <summary>
+    /// P3: Apple Pencil as a real Windows pen ("pen": pressure, tilt, hover via Windows Ink) or as a mouse
+    /// ("mouse"). "pen" falls back to the mouse automatically if pen injection is not possible.
+    /// </summary>
+    public string PenMode { get; set; } = "pen";
+
     /// <summary>Legacy (P0): ddagrab output_idx on the first GPU. Used only when Display is empty.</summary>
     public int OutputIndex { get; set; } = 0;
 
@@ -142,6 +148,7 @@ public sealed class HostOptions
         LogRetentionDays = Math.Clamp(LogRetentionDays, 1, 365);
         EncoderArgs ??= new();
         FfmpegPath ??= "";
+        PenMode = string.Equals(PenMode?.Trim(), "mouse", StringComparison.OrdinalIgnoreCase) ? "mouse" : "pen";
         Display = string.IsNullOrWhiteSpace(Display) ? (OutputIndex != 0 ? $"index:{OutputIndex}" : "auto") : Display.Trim();
         return this;
     }

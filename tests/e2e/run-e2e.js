@@ -297,6 +297,39 @@ async function main() {
     console.log(`        (tap, long press, drag, two-finger scroll (wheel ${wheel}), release on disconnect)`);
   });
 
+  // P3: a pen pointer (pressure + tilt) becomes Windows pen input; hover before contact; palm rejection.
+  await step('Apple Pencil -> pen with pressure, tilt and hover', async () => {
+    const ctx5 = await browser.newContext({ ignoreHTTPSErrors: true, viewport: { width: 1024, height: 768 }, deviceScaleFactor: 2, hasTouch: true });
+    const p = await ctx5.newPage();
+    await p.goto(base + '/');
+    await waitFor('decoding', async () => (await stats(p))?.decoded > 5, 20000);
+    await waitFor('virtual display at 2048x1536', async () => ((await status()).display.selected || '').startsWith('DISPLAY2 2048x1536'), 10000);
+    const cdp = await ctx5.newCDPSession(p);
+    const penEv = (type, x, y, extra = {}) => cdp.send('Input.dispatchMouseEvent', { type, x, y, pointerType: 'pen', ...extra });
+    const lines = () => (fs.existsSync(inputLog) ? fs.readFileSync(inputLog, 'utf8').trim().split('\n').filter(Boolean) : []);
+    fs.writeFileSync(inputLog, '');
+
+    await penEv('mouseMoved', 512, 384);                                                   // hover
+    await penEv('mousePressed', 512, 384, { button: 'left', buttons: 1, clickCount: 1, force: 0.5, tiltX: 30, tiltY: -20 });
+    for (let i = 1; i <= 5; i++) await penEv('mouseMoved', 512 + i * 10, 384, { button: 'left', buttons: 1, force: 0.5 + i * 0.1, tiltX: 30, tiltY: -20 });
+    // Palm: a finger touching while the pencil is down must be ignored.
+    const touch = (type, pts) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: pts.map(([x, y], i) => ({ x, y, id: i + 1 })) });
+    await touch('touchStart', [[100, 600]]); await touch('touchEnd', []);
+    await penEv('mouseReleased', 562, 384, { button: 'left', buttons: 0, clickCount: 1 });
+    await new Promise(r => setTimeout(r, 500));
+    const l = lines();
+    const idx = k => l.findIndex(x => x.startsWith('pen ' + k));
+    if (!(idx('Hover') >= 0 && idx('Down') > idx('Hover') && idx('Up') > idx('Down')))
+      throw new Error('expected pen Hover, Down, Move..., Up: ' + l.join(' | '));
+    const down = l[idx('Down')];
+    if (!/^pen Down 2944 768 p512 t30,-20$/.test(down)) throw new Error('down sample wrong: ' + down);
+    const pressures = l.filter(x => x.startsWith('pen Move')).map(x => +x.match(/ p(\d+)/)[1]);
+    if (!(pressures.length >= 4 && pressures[pressures.length - 1] > pressures[0])) throw new Error('pressure should rise: ' + pressures);
+    if (l.some(x => x.startsWith('button'))) throw new Error('palm/finger produced a mouse click while the pencil was down: ' + l.join(' | '));
+    console.log(`        (hover -> down p512 tilt 30/-20 -> pressure ${pressures.join(',')} -> up; palm ignored)`);
+    await ctx5.close();
+  });
+
   await step('client logs reach the host log', async () => {
     const logs = fs.readdirSync(path.join(dataDir, 'logs')).map(f => fs.readFileSync(path.join(dataDir, 'logs', f), 'utf8')).join('\n');
     if (!/\[Client [^\]]+\] .*client [0-9a-f]+ start; caps/.test(logs)) throw new Error('no client start line in host log');

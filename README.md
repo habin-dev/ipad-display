@@ -21,16 +21,16 @@ Windows 호스트 (C# .NET 8 트레이 앱)                                     
 | **P0** | 현재 모니터 미러링 + 자동 복구 | **완료** (Windows 11 + NVIDIA + iPad Pro M4 실기 확인) |
 | **P1** | 가상 디스플레이(IddCx VDD)로 확장, iPad 화면에 1:1 | **완료** (실기 확인: 가로 2752x1936 / 세로 2064x2624 자동 전환) → [확장 모니터로 쓰기](#확장-모니터로-쓰기-p1-가상-디스플레이) |
 | **P2** | 터치로 PC 조작 (탭=클릭, 끌기=드래그, 길게 누르기=우클릭, 두 손가락=스크롤) | **구현 완료** (실기 확인 전) → [iPad 터치로 조작하기](#ipad-터치로-조작하기-p2) |
-| P3 | 애플 펜슬 (필압·기울기·호버, `InjectSyntheticPointerInput` PT_PEN) | 예정 |
+| **P3** | 애플 펜슬을 Windows 펜으로 (필압·기울기·호버, `InjectSyntheticPointerInput` PT_PEN) | **구현 완료** (실기 확인 전) → [애플 펜슬](#애플-펜슬-p3) |
 | P4 | 트레이 UI, 화질 프리셋, 120Hz 실험 | 예정 (트레이 메뉴는 P0에 최소 기능만 있음) |
 
 이 저장소의 개발 환경(Linux)에서 확인한 것:
 
 - 전체 솔루션 빌드(Windows 트레이 앱 포함), `win-x64` 자체 포함 단일 exe publish 성공
-- 단위 테스트 59개 (FLV 파서, 코덱 문자열, 혼잡 제어, GOP 재전송, 인증서 체인, 설정, ffmpeg 명령 구성)
+- 단위 테스트 64개 (FLV 파서, 코덱 문자열, 혼잡 제어, GOP 재전송, 인증서 체인, 설정, ffmpeg 명령 구성)
 - **종단 간 테스트**: 실제 ffmpeg(libx264/libx265) → 호스트 → WebSocket → 헤드리스 Chromium WebCodecs 디코딩.
   ffmpeg 강제 종료 복구, 재시작 요청, 디코더 오류 복구, 호스트 재시작 후 자동 재연결,
-  잠금 화면 대기·해제 후 복귀, 정적 화면 중간 참여(GOP 캐시), HEVC 실패 시 H.264 자동 전환, 가상 디스플레이 해상도·회전 맞춤(가짜 디스플레이), 터치 제스처→마우스 입력(탭·길게 누르기·드래그·두 손가락 스크롤·끊김 시 버튼 해제), 클라이언트 로그 수집까지 13개 시나리오 통과
+  잠금 화면 대기·해제 후 복귀, 정적 화면 중간 참여(GOP 캐시), HEVC 실패 시 H.264 자동 전환, 가상 디스플레이 해상도·회전 맞춤(가짜 디스플레이), 터치 제스처→마우스 입력(탭·길게 누르기·드래그·두 손가락 스크롤·끊김 시 버튼 해제), 펜(호버·필압·기울기·손바닥 무시), 클라이언트 로그 수집까지 14개 시나리오 통과
 
 실기(Windows 11, NVIDIA GPU, ffmpeg 9.1, iPad Pro 13" M4 / Safari, Wi-Fi)에서 확인한 것:
 
@@ -227,7 +227,17 @@ iPad 화면을 만지면 PC 마우스로 동작합니다 (캡처 중인 모니�
 - Windows 보안 정책상 **관리자 권한으로 실행된 창**(작업 관리자, 관리자 PowerShell 등)은 일반 권한으로 실행한 호스트가 조작할 수 없습니다.
   필요하면 `IpadDisplay.exe`를 관리자 권한으로 실행하세요.
 - 연결이 끊기거나 손가락을 뗀 신호가 사라져도 눌린 마우스 버튼은 자동으로 해제됩니다 (끊김 즉시, 최대 20초).
-- 애플 펜슬은 지금은 손가락과 같이 동작합니다. 필압·기울기·호버는 P3에서 추가합니다.
+
+## 애플 펜슬 (P3)
+
+애플 펜슬은 Windows에 **진짜 펜**(Windows Ink)으로 들어갑니다. 필압(0~1024), 기울기, 호버(펜을 화면 위에 띄우면 커서 이동)가
+전달되므로 Photoshop, Clip Studio, OneNote, Krita, Windows Ink 지원 앱에서 필압이 그대로 적용됩니다.
+
+- 펜이 닿아 있거나 화면 위에 떠 있는 동안(그리고 직후 0.6초)은 **손바닥/손가락 터치를 무시**합니다.
+- 펜 입력을 넣을 수 없는 환경(구버전 Windows 등)에서는 자동으로 마우스(왼쪽 버튼 드래그)로 동작하고 로그에 남깁니다.
+- 트레이 메뉴 **애플 펜슬을 펜으로**를 끄면(설정 `PenMode: "mouse"`) 항상 마우스로 동작합니다. 필압을 모르는 앱에서 드래그가 더 자연스러울 때 사용하세요.
+- 상태 페이지(`/api/status`)의 `input.pen`이 현재 방식(`pen`/`mouse`), `input.penSamples`가 받은 펜 샘플 수입니다.
+- `IpadDisplay.exe --self-test-input`으로 이 PC에서 펜 입력을 넣을 수 있는지 확인할 수 있습니다 (클릭 없이 호버만 합니다).
 
 ## 설정 (`%LOCALAPPDATA%\IpadDisplay\config.json`)
 
@@ -242,7 +252,8 @@ iPad 화면을 만지면 PC 마우스로 동작합니다 (캡처 중인 모니�
 | `Encoder` | `auto` | 특정 인코더 강제. 예: `h264_nvenc` |
 | `Display` | `auto` | 캡처할 모니터: `auto`(가상 디스플레이 우선, 없으면 주 모니터), `primary`, `DISPLAY3` 같은 장치 이름, `index:N`. 트레이 메뉴에서도 선택 |
 | `AutoResolution` | true | 가상 디스플레이를 iPad 해상도·방향에 자동으로 맞춤 (실제 모니터는 바꾸지 않음) |
-| `AllowInput` | true | iPad 터치로 PC 마우스 조작 허용 (트레이 메뉴에서도 전환) |
+| `AllowInput` | true | iPad 터치·펜슬로 PC 조작 허용 (트레이 메뉴에서도 전환) |
+| `PenMode` | `pen` | 애플 펜슬: `pen`(Windows 펜, 필압·기울기·호버) 또는 `mouse` |
 | `OutputIndex` | 0 | (P0 호환용) `Display`가 비어 있을 때만 쓰는 ddagrab `output_idx` |
 | `FrameRate` | 60 | 최대 프레임레이트 |
 | `BitrateMbps` | 30 | 비트레이트 상한 (화질 모드는 고정 품질 + 상한) |
@@ -354,7 +365,9 @@ dotnet run --project tools/IpadDisplay.DevServer -- --pattern moving --size 2752
 - 바이너리(호스트→iPad): 16바이트 헤더 `[type=1][flags bit0=key][reserved 2][generation u32 LE][timestamp µs f64 LE]` + 길이 접두 NAL 유닛
 - 텍스트 JSON: 호스트→iPad `welcome`, `config`(codec, description=avcC/hvcC base64, gen), `pong` /
   iPad→호스트 `hello`(지원 코덱, 화면 크기), `ping`, `resync`, `stats`, `log`
-- P2/P3 입력 이벤트는 같은 WebSocket의 텍스트(또는 바이너리) 메시지로 추가할 예정입니다.
+- 입력(iPad→호스트, 위치는 영상 프레임 기준 0~1):
+  `{"t":"in","e":"move|down|up|wheel","b":0|1|2,"x","y","dx","dy"}` (터치 제스처는 iPad에서 판별),
+  `{"t":"pen","e":"hover|down|move|up|leave","pts":[[x,y,필압0~1,tiltX,tiltY,twist],...]}`, 회전 시 `{"t":"screen",...}`
 
 ## 보안 참고
 

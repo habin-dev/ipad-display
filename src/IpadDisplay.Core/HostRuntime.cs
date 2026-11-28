@@ -23,6 +23,9 @@ public sealed class HostRuntimeSettings
 
     /// <summary>Mouse injection for iPad touch input (SendInput on Windows; null = input ignored).</summary>
     public Input.IInputInjector? InputInjector { get; init; }
+
+    /// <summary>Windows Ink pen injection for the Apple Pencil (null = pencil acts as a mouse).</summary>
+    public Input.IPenInjector? PenInjector { get; init; }
 }
 
 /// <summary>
@@ -57,6 +60,7 @@ public sealed class HostRuntime : IAsyncDisposable
         Certificates = new CertificateManager(settings.Paths.CertDir, Loggers.CreateLogger("Certificates"));
         Displays = new DisplayManager(settings.Options, settings.DisplayProvider, Loggers.CreateLogger("Displays"));
         Input = new Input.InputRouter(settings.Options, settings.InputInjector, () => Displays.CurrentRect, Loggers.CreateLogger("Input"));
+        Pen = new Input.PenRouter(settings.Options, settings.PenInjector, settings.InputInjector, () => Displays.CurrentRect, Loggers.CreateLogger("Pen"));
         Assets = new EmbeddedAssets(overrideDir: settings.WwwOverrideDir);
     }
 
@@ -75,6 +79,7 @@ public sealed class HostRuntime : IAsyncDisposable
     public CertificateManager Certificates { get; }
     public DisplayManager Displays { get; }
     public Input.InputRouter Input { get; }
+    public Input.PenRouter Pen { get; }
     public EmbeddedAssets Assets { get; }
     public FfmpegInfo? Ffmpeg { get; private set; }
     public string? FfmpegProblem { get; private set; }
@@ -97,7 +102,7 @@ public sealed class HostRuntime : IAsyncDisposable
             {
                 try { Displays.OnClientScreen(screen); }
                 catch (Exception ex) { Log.LogWarning(ex, "Resolution fitting failed"); }
-            }), Input);
+            }), Input, Pen);
         _inputWatchdog = new Timer(_ => Input.ReleaseStuck(), null, 5000, 5000);
         if (Displays.Available)
         {
@@ -208,7 +213,7 @@ public sealed class HostRuntime : IAsyncDisposable
                 mbps = Math.Round(bps / 1e6, 2),
             },
             display = Displays.Status(),
-            input = new { allowed = Options.AllowInput, available = Input.Available, events = Input.EventCount },
+            input = new { allowed = Options.AllowInput, available = Input.Available, events = Input.EventCount, pen = Pen.Mode, penSamples = Pen.SampleCount },
             encoderProbes = Selector.Results.Select(r => new { id = r.ProfileId, ok = r.Ok, message = r.Message, at = r.At, ms = (int)r.Took.TotalMilliseconds }),
             clients = Hub.Clients.Select(c => new
             {

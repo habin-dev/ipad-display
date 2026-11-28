@@ -590,6 +590,8 @@
 
   function onPointerDown(ev) {
     if (ev.pointerType === 'mouse') return onMouse(ev);
+    if (ev.pointerType === 'pen') return onPen(ev);
+    if (palmRejected()) return;
     ev.preventDefault();
     try { canvas.setPointerCapture(ev.pointerId); } catch { }
     inp.pointers.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
@@ -626,6 +628,7 @@
 
   function onPointerMove(ev) {
     if (ev.pointerType === 'mouse') return onMouse(ev);
+    if (ev.pointerType === 'pen') return onPen(ev);
     if (!inp.pointers.has(ev.pointerId)) return;
     inp.pointers.set(ev.pointerId, { x: ev.clientX, y: ev.clientY });
     if (inp.mode === 'pending' && dist(inp.start, { x: ev.clientX, y: ev.clientY }) > TAP_SLOP) {
@@ -653,6 +656,7 @@
 
   function onPointerUp(ev) {
     if (ev.pointerType === 'mouse') return onMouse(ev);
+    if (ev.pointerType === 'pen') return onPen(ev);
     if (!inp.pointers.has(ev.pointerId)) return;
     const centre = centroid();
     inp.pointers.delete(ev.pointerId);
@@ -682,6 +686,66 @@
     if (left === 0) inp.mode = 'idle';
   }
 
+  // ---------------------------------------------------------------- Apple Pencil (P3)
+  // Sent as pen samples [x, y, pressure 0..1, tiltX, tiltY, twist]; the host injects a real Windows pen
+  // (pressure/tilt/hover) or falls back to the mouse. Coalesced events keep the full 240 Hz pencil rate.
+  const pen = { down: false, inRange: false, lastAt: -Infinity }; // -Infinity: no pencil seen yet
+  const PALM_REJECT_MS = 600;
+  function palmRejected() { return pen.down || performance.now() - pen.lastAt < PALM_REJECT_MS; }
+
+  function penSample(e) {
+    const p = toFrame(e.clientX, e.clientY);
+    if (!p) return null;
+    let tx = e.tiltX || 0, ty = e.tiltY || 0;
+    if (!tx && !ty && typeof e.altitudeAngle === 'number' && e.altitudeAngle < Math.PI / 2) {
+      // Safari reports altitude/azimuth; convert to tilt angles (Pointer Events spec formula).
+      const t = Math.tan(e.altitudeAngle);
+      tx = Math.atan(Math.cos(e.azimuthAngle) / t) * 180 / Math.PI;
+      ty = Math.atan(Math.sin(e.azimuthAngle) / t) * 180 / Math.PI;
+    }
+    return [+p.x.toFixed(6), +p.y.toFixed(6), +(e.pressure || 0).toFixed(4), Math.round(tx), Math.round(ty), Math.round(e.twist || 0)];
+  }
+  function sendPen(e, events) {
+    const pts = events.map(penSample).filter(Boolean);
+    if (!pts.length) return;
+    send({ t: 'pen', e, pts });
+    state.stats.penSamples = (state.stats.penSamples || 0) + pts.length;
+  }
+  function coalesced(ev) {
+    const list = typeof ev.getCoalescedEvents === 'function' ? ev.getCoalescedEvents() : [];
+    return list && list.length ? list : [ev];
+  }
+
+  function onPen(ev) {
+    pen.lastAt = performance.now();
+    switch (ev.type) {
+      case 'pointerdown':
+        ev.preventDefault();
+        try { canvas.setPointerCapture(ev.pointerId); } catch { }
+        if (inp.mode === 'drag') endDrag();   // a finger drag in progress ends when the pencil lands
+        cancelLongPress();
+        inp.pointers.clear();
+        inp.mode = 'idle';
+        pen.down = true;
+        pen.inRange = true;
+        sendPen('down', [ev]);
+        break;
+      case 'pointermove':
+        if (pen.down) sendPen('move', coalesced(ev));
+        else { pen.inRange = true; sendPen('hover', coalesced(ev)); }
+        break;
+      case 'pointerup':
+      case 'pointercancel':
+        if (pen.down) { pen.down = false; sendPen('up', [ev]); }
+        break;
+      case 'pointerleave':
+      case 'pointerout':
+        if (pen.down) { pen.down = false; sendPen('up', [ev]); }
+        if (pen.inRange) { pen.inRange = false; sendPen('leave', [ev]); }
+        break;
+    }
+  }
+
   // Mouse (desktop browser, e.g. testing): pass through directly.
   function onMouse(ev) {
     const p = toFrame(ev.clientX, ev.clientY);
@@ -704,6 +768,7 @@
   canvas.addEventListener('pointermove', onPointerMove);
   canvas.addEventListener('pointerup', onPointerUp);
   canvas.addEventListener('pointercancel', onPointerUp);
+  canvas.addEventListener('pointerleave', ev => { if (ev.pointerType === 'pen') onPen(ev); });
   canvas.addEventListener('contextmenu', e => e.preventDefault());
   canvas.addEventListener('wheel', ev => {
     ev.preventDefault();
