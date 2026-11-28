@@ -63,10 +63,18 @@ Windows 호스트 (C# .NET 8 트레이 앱)                                     
 
 ## 빌드
 
-### 방법 A: GitHub Actions 결과물 받기
+### 방법 A: 빌드된 exe 받기 (권장)
 
-브랜치에 push하면 `.github/workflows/ci.yml`이 실행되어 `IpadDisplay-win-x64` 아티팩트(`IpadDisplay.exe` + `scripts/*.ps1`)를 만듭니다.
-GitHub 저장소의 **Actions** 탭 → 해당 실행 → **Artifacts**에서 내려받으세요.
+CI를 통과한 빌드는 항상 같은 주소에 `IpadDisplay.exe` 하나로 올라갑니다 (GitHub에 로그인한 브라우저에서 클릭).
+
+| 버전 | 다운로드 |
+|---|---|
+| 최신 정식 (`main`) | <https://github.com/habin-dev/ipad-display/releases/latest/download/IpadDisplay.exe> |
+| 개발 중 (작업 브랜치, 테스트용) | <https://github.com/habin-dev/ipad-display/releases/download/dev/IpadDisplay.exe> |
+
+받은 파일로 `C:\IpadDisplay\IpadDisplay.exe`를 덮어쓰면 됩니다 (실행 중이면 트레이에서 먼저 종료).
+어떤 커밋의 빌드인지는 [Releases](https://github.com/habin-dev/ipad-display/releases) 페이지에, 실행 중인 버전은 로그 첫 줄(`host 0.1.0+<커밋>`)에 나옵니다.
+보조 스크립트(`allow-firewall.ps1`, `collect-logs.ps1`)도 같은 Releases 페이지에 있습니다.
 
 ### 방법 B: PC에서 직접 빌드
 
