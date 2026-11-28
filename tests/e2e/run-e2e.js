@@ -16,12 +16,13 @@ const dll = path.join(root, 'tools', 'IpadDisplay.DevServer', 'bin', 'Debug', 'n
 const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ipad-display-e2e-'));
 const HTTP = 18180, HTTPS = 18543;
 const base = `https://127.0.0.1:${HTTPS}`;
+const lockFile = path.join(dataDir, 'locked'); // exists = DevServer simulates the Windows lock screen
 
 let server = null;
 let failures = 0;
 
 function startServer(extra = []) {
-  const p = spawn('dotnet', [dll, '--data', dataDir, '--http', String(HTTP), '--https', String(HTTPS), '--idle', '5', ...extra], { stdio: ['ignore', 'pipe', 'pipe'] });
+  const p = spawn('dotnet', [dll, '--data', dataDir, '--http', String(HTTP), '--https', String(HTTPS), '--idle', '5', '--lock-file', lockFile, ...extra], { stdio: ['ignore', 'pipe', 'pipe'] });
   const logFile = fs.createWriteStream(path.join(dataDir, 'server-stdout.log'), { flags: 'a' });
   p.stdout.pipe(logFile);
   p.stderr.pipe(logFile);
@@ -110,6 +111,10 @@ async function main() {
     const rx = b.rxFrames - a.rxFrames, dec = b.decoded - a.decoded;
     console.log(`        (3 s steady state: received ${rx}, decoded ${dec}, dropped ${b.dropped - a.dropped}, resyncs ${b.resyncs - a.resyncs})`);
     if (rx < 60 || dec < rx * 0.9) throw new Error(`decoded ${dec} of ${rx}`);
+    // Render timing instrumentation is collected (shown in the HUD and sent with stats).
+    const perf = await page.evaluate(() => { const p = window.__display.state.perf; return { decN: p.decN, drawN: p.drawN, draw: p.drawSum / Math.max(1, p.drawN), dec: p.decSum / Math.max(1, p.decN) }; });
+    console.log(`        (timing: decode ${perf.dec.toFixed(1)} ms, draw ${perf.draw.toFixed(1)} ms avg over ${perf.drawN} frames)`);
+    if (perf.decN === 0 || perf.drawN === 0) throw new Error('no render timing collected');
   });
 
   await step('recovers after ffmpeg is killed', async () => {
@@ -127,6 +132,27 @@ async function main() {
     const r = await fetch(`http://127.0.0.1:${HTTP}/api/restart`, { method: 'POST' });
     if (!r.ok) throw new Error('restart endpoint ' + r.status);
     await waitFor('new generation', async () => { const s = await stats(page); return s.gen > before.gen && s.decoded > before.decoded + 20; }, 20000);
+  });
+
+  await step('lock screen: waits without blaming encoders, resumes on unlock', async () => {
+    const before = await stats(page);
+    const st0 = await status();
+    fs.writeFileSync(lockFile, '');                       // "lock" the desktop
+    process.kill(st0.pipeline.pid, 'SIGKILL');            // capture dies, like ddagrab on the secure desktop
+    await waitFor('CaptureBlocked state', async () => (await status()).pipeline.state === 'CaptureBlocked', 10000);
+    await new Promise(r => setTimeout(r, 4000));          // stay locked for a while
+    const st1 = await status();
+    if (st1.pipeline.state !== 'CaptureBlocked') throw new Error('left CaptureBlocked while locked: ' + st1.pipeline.state);
+    const failed = st1.encoderProbes.filter(p => !p.ok);
+    if (failed.length) throw new Error('encoders blamed for the lock screen: ' + failed.map(f => f.id).join(', '));
+    if ((await stats(page)).reconnects !== before.reconnects) throw new Error('client reconnected while locked');
+    fs.unlinkSync(lockFile);                              // "unlock": the Windows host gets a SessionUnlock event
+    const t0 = Date.now();
+    await fetch(`http://127.0.0.1:${HTTP}/api/restart`, { method: 'POST' });
+    await waitFor('streaming again', async () => { const s = await stats(page); return s.gen > before.gen && s.decoded > before.decoded + 10; }, 10000);
+    const after = await stats(page);
+    console.log(`        (picture back ${Date.now() - t0} ms after unlock; codec ${before.codec} -> ${after.codec})`);
+    if (after.codec !== before.codec) throw new Error('codec changed across lock: ' + after.codec);
   });
 
   await step('decoder error -> rebuild + resync', async () => {
@@ -196,6 +222,7 @@ async function main() {
     const logs = fs.readdirSync(path.join(dataDir, 'logs')).map(f => fs.readFileSync(path.join(dataDir, 'logs', f), 'utf8')).join('\n');
     if (!/\[Client [^\]]+\] .*client [0-9a-f]+ start; caps/.test(logs)) throw new Error('no client start line in host log');
     if (!/\[Client c\d+\] .*config gen=/.test(logs)) throw new Error('no client config line (WebSocket log path) in host log');
+    if (!/\[Client c\d+\] stats .*"drawMs":/.test(logs)) throw new Error('client stats in host log lack render timing');
   });
 
   await browser.close();

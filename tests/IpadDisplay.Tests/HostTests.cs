@@ -141,3 +141,43 @@ public class CertificateTests
         Assert.True(File.Exists(Path.Combine(dir, "ca.crt")));
     }
 }
+
+public class CaptureUnavailableTests
+{
+    [Theory]
+    [InlineData("[Parsed_ddagrab_0 @ 000001b824a07000] Desktop duplication access denied", true)]
+    [InlineData("[Parsed_ddagrab_0 @ 000002177b1d5e00] AcquireNextFrame failed: 887a0026", true)]
+    [InlineData("[Parsed_ddagrab_0 @ 00000201d2667740] DDA ReleaseFrame failed!", true)]
+    [InlineData("[hevc_nvenc @ 0000] OpenEncodeSessionEx failed: unsupported device (2): (no details)", false)]
+    [InlineData("Unrecognized option 'tune'.", false)]
+    public void ClassifiesDdaErrors(string stderr, bool expected) =>
+        Assert.Equal(expected, ((ICaptureSource)new DdaGrabSource()).IsCaptureUnavailable(stderr));
+
+    /// <summary>
+    /// Lock screen: the probe fails with "access denied". The selector must stop after the first candidate,
+    /// record no failure, and report capture-unavailable (previously it marked every encoder as failed and
+    /// fell back from HEVC to H.264).
+    /// </summary>
+    [Fact]
+    public async Task LockScreenDoesNotBlameEncoders()
+    {
+        if (OperatingSystem.IsWindows()) return; // uses a shell script as fake ffmpeg
+        var dir = Directory.CreateTempSubdirectory().FullName;
+        var calls = Path.Combine(dir, "calls");
+        var fake = Path.Combine(dir, "ffmpeg");
+        File.WriteAllText(fake, $"#!/bin/sh\necho x >> '{calls}'\necho '[Parsed_ddagrab_0 @ 0001] Desktop duplication access denied' >&2\nexit 1\n");
+        File.SetUnixFileMode(fake, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+
+        var src = new DdaGrabSource();
+        var sel = new EncoderSelector(src, new HostOptions().Normalize(), NullLogger.Instance)
+        {
+            Ffmpeg = new FfmpegInfo { Path = fake, Encoders = src.Candidates(VideoCodec.Hevc).Concat(src.Candidates(VideoCodec.H264)).Select(c => c.EncoderName).ToHashSet() },
+        };
+        var picked = await sel.SelectAsync(VideoCodec.Hevc, CancellationToken.None);
+        Assert.Null(picked);
+        Assert.True(sel.LastSelectCaptureUnavailable);
+        Assert.Contains("access denied", sel.LastCaptureUnavailableMessage);
+        Assert.Empty(sel.Results);
+        Assert.Single(File.ReadAllLines(calls)); // stopped after the first probe
+    }
+}

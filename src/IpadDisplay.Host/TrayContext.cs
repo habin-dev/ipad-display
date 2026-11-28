@@ -109,6 +109,7 @@ internal sealed class TrayContext : ApplicationContext
                 PipelineState.Streaming => (Color.LimeGreen, $"전송 중 · {clients}대"),
                 PipelineState.Starting or PipelineState.Probing => (Color.Gold, "캡처 시작 중"),
                 PipelineState.Backoff or PipelineState.Error => (Color.OrangeRed, "복구 중"),
+                PipelineState.CaptureBlocked => (Color.SlateGray, "캡처 대기 (잠금 화면 등)"),
                 _ => (Color.SteelBlue, clients > 0 ? $"대기 · {clients}대" : "대기 중 (iPad 미연결)"),
             };
         }

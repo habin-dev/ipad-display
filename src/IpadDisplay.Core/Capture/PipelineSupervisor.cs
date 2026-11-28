@@ -15,6 +15,8 @@ public enum PipelineState
     Streaming,
     Backoff,
     Error,
+    /// <summary>Capture temporarily impossible (lock screen, UAC prompt, mode switch); waiting, encoders untouched.</summary>
+    CaptureBlocked,
 }
 
 /// <summary>
@@ -104,6 +106,25 @@ public sealed class PipelineSupervisor
         try { await _wake.WaitAsync(timeout, ct); } catch (OperationCanceledException) { }
     }
 
+    /// <summary>
+    /// Waits while capture is impossible (lock screen etc.). Short first retry (a mode switch is over in a
+    /// moment), then every few seconds; an unlock/display event wakes it immediately via RequestRestart.
+    /// </summary>
+    private async Task CaptureBlockedAsync(string message, CancellationToken ct)
+    {
+        _captureBlockedCount++;
+        if (_captureBlockedCount == 1)
+            _log.LogInformation("Capture unavailable (locked screen, UAC prompt or display switch); waiting. ffmpeg said: {Message}",
+                message.Replace("\n", " | "));
+        LastError = "화면 캡처 불가 (잠금 화면/UAC/디스플레이 전환) — 대기 중";
+        LastErrorAt = DateTime.Now;
+        SetState(PipelineState.CaptureBlocked, "waiting for capture (locked screen?)");
+        var delay = _captureBlockedCount == 1 ? TimeSpan.FromSeconds(0.5) : TimeSpan.FromSeconds(Math.Min(5, _captureBlockedCount));
+        await WaitWakeAsync(delay, ct);
+    }
+
+    private int _captureBlockedCount;
+
     public async Task RunAsync(CancellationToken ct)
     {
         int failures = 0;
@@ -127,10 +148,20 @@ public sealed class PipelineSupervisor
                 var codec = DecideCodec();
                 SetState(PipelineState.Probing, $"selecting {codec} encoder");
                 var profile = await _selector.SelectAsync(codec, ct);
+                if (profile == null && _selector.LastSelectCaptureUnavailable)
+                {
+                    await CaptureBlockedAsync(_selector.LastCaptureUnavailableMessage, ct);
+                    continue;
+                }
                 if (profile == null && codec == VideoCodec.Hevc)
                 {
                     _log.LogInformation("No working HEVC encoder; falling back to H.264");
                     profile = await _selector.SelectAsync(VideoCodec.H264, ct);
+                    if (profile == null && _selector.LastSelectCaptureUnavailable)
+                    {
+                        await CaptureBlockedAsync(_selector.LastCaptureUnavailableMessage, ct);
+                        continue;
+                    }
                 }
                 if (profile == null)
                 {
@@ -161,6 +192,13 @@ public sealed class PipelineSupervisor
                     case RunEnd.Idle:
                         failures = 0;
                         continue;
+                }
+
+                if ((result.Kind is RunEnd.Exited or RunEnd.Failed or RunEnd.StartTimeout) && _source.IsCaptureUnavailable(result.Message))
+                {
+                    // Lock screen / mode switch: not the encoder's fault, no failure counting, no fallback.
+                    await CaptureBlockedAsync(result.Message, ct);
+                    continue;
                 }
 
                 if (result.Uptime > TimeSpan.FromSeconds(30) && result.Frames > 0) failures = 0;
@@ -304,7 +342,11 @@ public sealed class PipelineSupervisor
                 if (ev.Frame is { } frame)
                 {
                     _hub.PublishFrame(frame.IsKeyframe, frame.Data);
-                    Interlocked.Increment(ref frames);
+                    if (Interlocked.Increment(ref frames) == 1 && _captureBlockedCount > 0)
+                    {
+                        _log.LogInformation("Capture available again after {N} blocked attempt(s)", _captureBlockedCount);
+                        _captureBlockedCount = 0;
+                    }
                     Interlocked.Exchange(ref lastFrameTicks, Stopwatch.GetTimestamp());
                 }
             }

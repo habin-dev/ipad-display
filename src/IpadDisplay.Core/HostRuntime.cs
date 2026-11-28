@@ -74,7 +74,7 @@ public sealed class HostRuntime : IAsyncDisposable
         Log.LogInformation("==== iPad Display host {Version} starting (pid {Pid}, {Os}, .NET {Net}) ====",
             Version, Environment.ProcessId, Environment.OSVersion, Environment.Version);
         Log.LogInformation("Data dir: {Dir}; capture source: {Source}", Paths.DataDir, Source.Description);
-        Log.LogInformation("Options: {Json}", Options.ToJson().Replace("\n", " ").Replace("  ", ""));
+        Log.LogInformation("Options: {Json}", Options.ToJson().Replace("\r", "").Replace("\n", " ").Replace("  ", ""));
 
         await DetectFfmpegAsync();
 
