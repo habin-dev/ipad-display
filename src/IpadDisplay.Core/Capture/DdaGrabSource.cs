@@ -17,6 +17,23 @@ public sealed class DdaGrabSource : ICaptureSource
 
     public string? RequiredFilter => "ddagrab";
 
+    // Seen when the session is locked / on the secure desktop (UAC) / during a display mode switch:
+    //   "Desktop duplication access denied"           DuplicateOutput -> E_ACCESSDENIED
+    //   "AcquireNextFrame failed: 887a0026"           DXGI_ERROR_ACCESS_LOST
+    //   "DDA ReleaseFrame failed"                     follows ACCESS_LOST
+    //   "887a0001" / "887a0004"                       DXGI_ERROR_INVALID_CALL / UNSUPPORTED while switching
+    private static readonly string[] CaptureUnavailableMarkers =
+    {
+        "Desktop duplication access denied",
+        "887a0026",
+        "887A0026",
+        "DDA ReleaseFrame failed",
+        "80070005",
+    };
+
+    public bool IsCaptureUnavailable(string ffmpegErrorOutput) =>
+        CaptureUnavailableMarkers.Any(m => ffmpegErrorOutput.Contains(m, StringComparison.Ordinal));
+
     public IReadOnlyList<string> InputArgs(HostOptions o, bool probe)
     {
         // dup_frames=0: only emit frames when the desktop changes (static desktop = ~0 bandwidth).

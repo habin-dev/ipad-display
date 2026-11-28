@@ -33,6 +33,13 @@ public interface ICaptureSource
 
     /// <summary>ffmpeg filter that must exist for this source (e.g. "ddagrab"), or null.</summary>
     string? RequiredFilter { get; }
+
+    /// <summary>
+    /// True when ffmpeg's error output means the capture itself is temporarily impossible (lock screen, UAC
+    /// secure desktop, display mode switch) rather than the encoder being broken. Such failures must not make
+    /// the host blame or skip encoders; it just waits until capture works again.
+    /// </summary>
+    bool IsCaptureUnavailable(string ffmpegErrorOutput) => false;
 }
 
 public static class EncoderTuning

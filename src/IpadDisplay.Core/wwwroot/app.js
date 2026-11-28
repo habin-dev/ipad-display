@@ -50,7 +50,13 @@
     fetch('/api/log', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(batch), keepalive: true })
       .catch(() => { logQueue.unshift(...batch.slice(-100)); });
   }
-  window.addEventListener('error', e => log('error', 'window.onerror:', e.message, `${e.filename}:${e.lineno}`));
+  window.addEventListener('error', e => {
+    // Safari reports errors from outside our scripts (share sheet, extensions) as an opaque "Script error."
+    // with no file/line; keep them, but as warnings so they do not look like client bugs.
+    const opaque = e.message === 'Script error.' && !e.filename;
+    log(opaque ? 'warn' : 'error', opaque ? 'opaque script error (no details from browser)' : 'window.onerror:',
+      opaque ? '' : `${e.message} ${e.filename}:${e.lineno}:${e.colno}`, e.error && e.error.stack ? e.error.stack : '');
+  });
   window.addEventListener('unhandledrejection', e => log('error', 'unhandledrejection:', e.reason && (e.reason.stack || e.reason.message || e.reason)));
 
   // ---------------------------------------------------------------- state
@@ -77,16 +83,36 @@
     lastOutputAt: 0,
     keySentAt: 0,
     pendingFrame: null,
+    pendingAt: 0,
     shownFrame: null,
     rafPending: false,
     hasPicture: false,
     hudOn: false,
     wakeLock: null,
     connectedOnce: false,
-    stats: { rxFrames: 0, rxBytes: 0, decoded: 0, drawn: 0, dropped: 0, reconnects: 0, resyncs: 0 },
+    // dropped = frames not decoded (wrong generation, waiting for keyframe, overload);
+    // coalesced = decoded frames replaced by a newer one before the next screen refresh (not shown, by design).
+    stats: { rxFrames: 0, rxBytes: 0, decoded: 0, drawn: 0, dropped: 0, coalesced: 0, reconnects: 0, resyncs: 0 },
+    perf: newPerf(),
+    decodeStart: new Map(),
+    lastSlowLog: 0,
     window: { t: performance.now(), rxFrames: 0, rxBytes: 0, drawn: 0 },
     rates: { rxFps: 0, mbps: 0, drawFps: 0 },
   };
+
+  // Timing accumulators for one stats window (ms): decode = chunk submitted -> frame out of the decoder,
+  // rafWait = frame out -> drawn on the next animation frame, draw = drawImage duration.
+  function newPerf() {
+    return { decN: 0, decSum: 0, decMax: 0, waitN: 0, waitSum: 0, waitMax: 0, drawN: 0, drawSum: 0, drawMax: 0 };
+  }
+  function perfSummary(p) {
+    const avg = (sum, n) => (n ? +(sum / n).toFixed(1) : 0);
+    return {
+      decodeMs: avg(p.decSum, p.decN), decodeMaxMs: +p.decMax.toFixed(1),
+      rafWaitMs: avg(p.waitSum, p.waitN), rafWaitMaxMs: +p.waitMax.toFixed(1),
+      drawMs: avg(p.drawSum, p.drawN), drawMaxMs: +p.drawMax.toFixed(1),
+    };
+  }
 
   // ---------------------------------------------------------------- status overlay
   function setStatus(title, detail = '') {
@@ -335,6 +361,8 @@
     }
     if (key) { state.waitingKey = false; if (!state.keySentAt) state.keySentAt = performance.now(); }
     try {
+      if (state.decodeStart.size > 300) state.decodeStart.clear();
+      state.decodeStart.set(ts, performance.now());
       d.decode(new EncodedVideoChunk({ type: key ? 'key' : 'delta', timestamp: ts, data: new Uint8Array(buf, HEADER) }));
     } catch (e) {
       onDecoderError(d, e);
@@ -344,10 +372,18 @@
   function onDecoded(decoder, frame) {
     if (decoder !== state.decoder) { frame.close(); return; }
     state.stats.decoded++;
-    state.lastOutputAt = performance.now();
+    const now = performance.now();
+    state.lastOutputAt = now;
     state.hevcErrors = 0;
-    if (state.pendingFrame) { state.pendingFrame.close(); state.stats.dropped++; }
+    const t0 = state.decodeStart.get(frame.timestamp);
+    if (t0 !== undefined) {
+      state.decodeStart.delete(frame.timestamp);
+      const p = state.perf, ms = now - t0;
+      p.decN++; p.decSum += ms; if (ms > p.decMax) p.decMax = ms;
+    }
+    if (state.pendingFrame) { state.pendingFrame.close(); state.stats.coalesced++; }
     state.pendingFrame = frame;
+    state.pendingAt = now;
     if (!state.rafPending) { state.rafPending = true; requestAnimationFrame(render); }
   }
 
@@ -404,8 +440,14 @@
     const f = state.pendingFrame;
     if (!f) return;
     state.pendingFrame = null;
+    const p = state.perf;
+    const t0 = performance.now();
+    const wait = t0 - state.pendingAt;
+    p.waitN++; p.waitSum += wait; if (wait > p.waitMax) p.waitMax = wait;
     sizeCanvas();
     try { draw(f); } catch (e) { log('error', 'draw failed', e); }
+    const drawMs = performance.now() - t0;
+    p.drawN++; p.drawSum += drawMs; if (drawMs > p.drawMax) p.drawMax = drawMs;
     if (state.shownFrame) state.shownFrame.close();
     state.shownFrame = f;
     state.stats.drawn++;
@@ -474,8 +516,9 @@
         `frame   ${f ? `${f.displayWidth}x${f.displayHeight}` : '-'}  canvas ${canvas.width}x${canvas.height}`,
         `rx      ${state.rates.rxFps.toFixed(1)} fps  ${state.rates.mbps.toFixed(1)} Mbit/s`,
         `draw    ${state.rates.drawFps.toFixed(1)} fps   rtt ${state.rtt.toFixed(1)} ms`,
+        `timing  ${(() => { const t = perfSummary(state.perf); return `decode ${t.decodeMs}/${t.decodeMaxMs}  wait ${t.rafWaitMs}/${t.rafWaitMaxMs}  draw ${t.drawMs}/${t.drawMaxMs} ms (avg/max)`; })()}`,
         `decoder ${state.decoder ? state.decoder.state : 'none'} q=${state.decoder ? state.decoder.decodeQueueSize : 0} errors ${state.decoderErrors}`,
-        `dropped ${state.stats.dropped}  resyncs ${state.stats.resyncs}  reconnects ${state.stats.reconnects}`,
+        `dropped ${state.stats.dropped}  coalesced ${state.stats.coalesced}  resyncs ${state.stats.resyncs}  reconnects ${state.stats.reconnects}`,
         `build   ${BUILD_ID}`,
       ].join('\n');
     }
@@ -483,12 +526,22 @@
 
   setInterval(() => {
     const f = state.shownFrame;
+    const timing = perfSummary(state.perf);
+    state.perf = newPerf();
     send({
       t: 'stats', rxFps: +state.rates.rxFps.toFixed(1), drawFps: +state.rates.drawFps.toFixed(1), mbps: +state.rates.mbps.toFixed(2),
       rtt: +state.rtt.toFixed(1), decodeQueue: state.decoder ? state.decoder.decodeQueueSize : -1,
       frame: f ? `${f.displayWidth}x${f.displayHeight}` : null, canvas: `${canvas.width}x${canvas.height}`,
-      ...state.stats, decoderErrors: state.decoderErrors,
+      ...state.stats, decoderErrors: state.decoderErrors, ...timing,
     });
+    // Surface slow rendering in the host log (at most once a minute) so it shows up in diagnostics.
+    const now = performance.now();
+    if ((timing.drawMs > 8 || timing.rafWaitMs > 20 || timing.decodeMs > 30) && now - state.lastSlowLog > 60000) {
+      state.lastSlowLog = now;
+      log('warn', `slow rendering: decode ${timing.decodeMs}/${timing.decodeMaxMs} ms, wait-for-frame ${timing.rafWaitMs}/${timing.rafWaitMaxMs} ms, ` +
+        `draw ${timing.drawMs}/${timing.drawMaxMs} ms (avg/max); rx ${state.rates.rxFps.toFixed(0)} fps, drawn ${state.rates.drawFps.toFixed(0)} fps, ` +
+        `frame ${f ? `${f.displayWidth}x${f.displayHeight}` : '-'} -> canvas ${canvas.width}x${canvas.height}`);
+    }
   }, STATS_MS);
 
   // Exposed for automated tests and for debugging from a desktop browser console.

@@ -62,8 +62,8 @@ internal sealed class DisplayWatcher : IDisposable
         _log.LogInformation("Session switch: {Reason}", e.Reason);
         if (e.Reason is SessionSwitchReason.SessionUnlock or SessionSwitchReason.ConsoleConnect or SessionSwitchReason.RemoteConnect)
         {
-            // Capture may have failed on the secure desktop; re-test encoders in priority order.
-            _rt.Supervisor.RequestRestart("session " + e.Reason, reprobeEncoders: true);
+            // Capture was blocked on the secure desktop; retry right away (encoders were not blamed for it).
+            _rt.Supervisor.RequestRestart("session " + e.Reason);
         }
     }
 

@@ -16,7 +16,7 @@ if (Arg("--codec") is { } codec) options.Codec = codec;
 if (Arg("--idle") is { } idle) options.IdleStopSeconds = int.Parse(idle);
 options.Normalize();
 
-var source = new TestPatternSource(Arg("--size") ?? "1280x720", int.Parse(Arg("--fps") ?? "30"), Arg("--pattern") ?? "moving");
+var source = new TestPatternSource(Arg("--size") ?? "1280x720", int.Parse(Arg("--fps") ?? "30"), Arg("--pattern") ?? "moving", Arg("--lock-file"));
 await using var rt = new HostRuntime(new HostRuntimeSettings
 {
     Paths = paths,
@@ -32,14 +32,23 @@ using var sigInt = System.Runtime.InteropServices.PosixSignalRegistration.Create
 using var sigTerm = System.Runtime.InteropServices.PosixSignalRegistration.Create(System.Runtime.InteropServices.PosixSignal.SIGTERM, c => { c.Cancel = true; done.TrySetResult(); });
 await done.Task;
 
-/// <summary>lavfi test pattern. "sparse" emits one changed frame every 2 s, like a mostly static desktop with dup_frames=0.</summary>
-sealed class TestPatternSource(string size, int fps, string pattern) : ICaptureSource
+/// <summary>
+/// lavfi test pattern. "sparse" emits one changed frame every 2 s, like a mostly static desktop with dup_frames=0.
+/// --lock-file simulates the Windows lock screen: while that file exists, capture fails the way ddagrab does.
+/// </summary>
+sealed class TestPatternSource(string size, int fps, string pattern, string? lockFile) : ICaptureSource
 {
-    public string Description => $"test pattern {size}@{fps} ({pattern})";
+    private const string LockedMarker = "simulated-locked-desktop";
+
+    public string Description => $"test pattern {size}@{fps} ({pattern}){(lockFile != null ? $", lock file {lockFile}" : "")}";
     public string? RequiredFilter => "testsrc2";
 
     public IReadOnlyList<string> InputArgs(HostOptions o, bool probe) =>
-        new[] { "-re", "-f", "lavfi", "-i", $"testsrc2=size={size}:rate={fps}" };
+        lockFile != null && File.Exists(lockFile)
+            ? new[] { "-i", Path.Combine(Path.GetTempPath(), LockedMarker, "capture") } // fails: "...simulated-locked-desktop...: No such file"
+            : new[] { "-re", "-f", "lavfi", "-i", $"testsrc2=size={size}:rate={fps}" };
+
+    public bool IsCaptureUnavailable(string ffmpegErrorOutput) => ffmpegErrorOutput.Contains(LockedMarker, StringComparison.Ordinal);
 
     public IReadOnlyList<EncoderProfile> Candidates(VideoCodec codec)
     {

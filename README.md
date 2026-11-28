@@ -18,7 +18,7 @@ Windows 호스트 (C# .NET 8 트레이 앱)                                     
 
 | 단계 | 내용 | 상태 |
 |---|---|---|
-| **P0** | 현재 모니터 미러링 + 자동 복구 | **구현 완료** (Windows/iPad 실기 테스트 전) |
+| **P0** | 현재 모니터 미러링 + 자동 복구 | **완료** (Windows 11 + NVIDIA + iPad Pro M4 실기 확인) |
 | P1 | 가상 디스플레이(IddCx VDD)로 확장, 2752x2064 | 예정 (`OutputIndex` 설정으로 캡처 대상 모니터 지정 가능) |
 | P2 | 터치 (탭=클릭, 두 손가락=스크롤, 길게 누르기=우클릭) | 예정 |
 | P3 | 애플 펜슬 (필압·기울기·호버, `InjectSyntheticPointerInput` PT_PEN) | 예정 |
@@ -27,13 +27,19 @@ Windows 호스트 (C# .NET 8 트레이 앱)                                     
 이 저장소의 개발 환경(Linux)에서 확인한 것:
 
 - 전체 솔루션 빌드(Windows 트레이 앱 포함), `win-x64` 자체 포함 단일 exe publish 성공
-- 단위 테스트 34개 (FLV 파서, 코덱 문자열, 혼잡 제어, GOP 재전송, 인증서 체인, 설정, ffmpeg 명령 구성)
+- 단위 테스트 40개 (FLV 파서, 코덱 문자열, 혼잡 제어, GOP 재전송, 인증서 체인, 설정, ffmpeg 명령 구성)
 - **종단 간 테스트**: 실제 ffmpeg(libx264/libx265) → 호스트 → WebSocket → 헤드리스 Chromium WebCodecs 디코딩.
   ffmpeg 강제 종료 복구, 재시작 요청, 디코더 오류 복구, 호스트 재시작 후 자동 재연결,
-  정적 화면 중간 참여(GOP 캐시), HEVC 실패 시 H.264 자동 전환, 클라이언트 로그 수집까지 9개 시나리오 통과
+  잠금 화면 대기·해제 후 복귀, 정적 화면 중간 참여(GOP 캐시), HEVC 실패 시 H.264 자동 전환, 클라이언트 로그 수집까지 10개 시나리오 통과
 
-확인하지 **못한** 것 (실기에서 확인 필요): ddagrab 캡처, NVENC/AMF/QSV 인코더 인자, iPad Safari의 WebCodecs(특히 HEVC),
-Windows 트레이/방화벽/세션 잠금 동작. 문제가 생기면 아래 [로그 수집](#로그-수집)으로 zip을 만들어 주세요.
+실기(Windows 11, NVIDIA GPU, ffmpeg 9.1, iPad Pro 13" M4 / Safari, Wi-Fi)에서 확인한 것:
+
+- ddagrab 캡처 + `hevc_nvenc`가 자동 선택되고, iPad Safari WebCodecs에서 HEVC 디코딩·홈 화면 앱 전체 화면 동작
+- RTT 5~12 ms, 정적 화면에서 약 2 fps / 1.7 Mbit/s (`dup_frames=0`)
+- 자동 복구: PC 잠금/해제, ffmpeg 강제 종료, iPad 백그라운드·화면 꺼짐 후 복귀, 호스트 재시작 후 재연결
+
+아직 실기에서 확인하지 않은 것: AMF/QSV 인코더, USB-C 이더넷 직결, 장시간 사용.
+문제가 생기면 아래 [로그 수집](#로그-수집)으로 zip을 만들어 주세요.
 
 ### 기획에서 바뀐 점
 
@@ -78,7 +84,7 @@ cd ipad-display
 1. **ffmpeg 배치**: `ffmpeg.exe`를 `IpadDisplay.exe`와 같은 폴더에 두세요.
    (또는 `%LOCALAPPDATA%\IpadDisplay\ffmpeg\bin\ffmpeg.exe`, PATH, 또는 `config.json`의 `FfmpegPath`)
 2. **실행**: `IpadDisplay.exe`를 실행하면 알림 영역(트레이)에 모니터 모양 아이콘이 생깁니다.
-   - 아이콘 색: 파랑=대기, 노랑=캡처 시작 중, 초록=전송 중, 주황=복구 중, 빨강=ffmpeg 문제
+   - 아이콘 색: 파랑=대기, 노랑=캡처 시작 중, 초록=전송 중, 주황=복구 중, 회색=캡처 대기(잠금 화면 등), 빨강=ffmpeg 문제
    - 처음 실행 시 Windows 방화벽 창이 뜨면 **개인 네트워크** 허용
 3. **방화벽(유선 직결 시 필수)**: USB-C 이더넷으로 PC와 iPad를 직접 연결하면 Windows가 그 연결을
    "식별되지 않은 네트워크(공용)"로 분류해서 막습니다. 관리자 PowerShell에서 한 번 실행하세요.
@@ -144,7 +150,9 @@ IpadDisplay.exe --data <폴더>   데이터 폴더 변경 (기본 %LOCALAPPDATA%
 | ffmpeg가 죽음 | 즉시 재시작. 짧은 시간 안에 반복 실패하면 0.5초→30초 지수 백오프, 끝없이 재시도 |
 | 같은 인코더가 3번 연속 시작 실패 | 그 인코더를 10분간 제외하고 다음 인코더로 (NVENC → AMF → QSV → x264, 각각 GPU 직결/다운로드 방식) |
 | 해상도·배치·주사율 변경 | `DisplaySettingsChanged` 이벤트 + 2초 폴링으로 감지 → 1.5초 디바운스 후 재시작 |
-| 잠금 해제, 절전 복귀 | 인코더를 우선순위대로 다시 테스트하며 재시작 |
+| PC 잠금 화면, UAC 창 | Windows가 화면 캡처를 막는 동안 "캡처 대기" 상태로 기다림 (0.5초 → 최대 5초 간격 재시도). 인코더 탓으로 보지 않으므로 HEVC→H.264로 내려가지 않음 |
+| 잠금 해제 | 즉시 재시작 (같은 인코더·코덱으로) |
+| 절전 복귀 | 인코더를 우선순위대로 다시 테스트하며 재시작 |
 | 15초 안에 첫 프레임이 없음 / 클라이언트가 있는데 90초간 프레임 없음 | ffmpeg 재시작 |
 | 호스트 비정상 종료 | Job Object로 ffmpeg도 함께 종료 (고아 프로세스가 GPU를 붙잡지 않게) |
 | 네트워크 주소 변경 | 서버 인증서 자동 재발급 (CA 유지, iPad 재설치 불필요) |
@@ -165,7 +173,7 @@ IpadDisplay.exe --data <폴더>   데이터 폴더 변경 (기본 %LOCALAPPDATA%
 | 호스트 로그 | `%LOCALAPPDATA%\IpadDisplay\logs\host-YYYYMMDD.log` (트레이 → 로그 폴더 열기). ffmpeg 출력과 **iPad 쪽 로그도 같은 파일에 `[Client cN]`으로 기록**됩니다 (Mac 없이 iPad 오류 확인 가능) |
 | 실시간 로그 | `IpadDisplay.exe --console` |
 | 현재 상태 | PC 브라우저에서 `http://localhost:8080/api/status` (트레이 → 상태 보기). 파이프라인 상태, 사용 중인 인코더와 ffmpeg 명령줄, fps/비트레이트, 클라이언트별 전송/버림/혼잡 횟수, iPad가 보낸 통계 |
-| iPad 화면 통계 | iPad에서 **세 손가락 탭**으로 HUD 표시 (코덱, 해상도, 수신 fps, Mbit/s, RTT, 버린 프레임, 재연결 횟수) |
+| iPad 화면 통계 | iPad에서 **세 손가락 탭**으로 HUD 표시 (코덱, 해상도, 수신/표시 fps, Mbit/s, RTT, 디코딩·화면 갱신 대기·그리기 시간, 버린 프레임, 재연결 횟수) |
 | 트레이 앱이 아예 안 뜰 때 | `powershell -ExecutionPolicy Bypass -File .\scripts\collect-logs.ps1 [-FfmpegPath C:\ffmpeg\bin\ffmpeg.exe]` → 로그, GPU/모니터/네트워크/방화벽 정보, 인코더별 2초 캡처 테스트 결과를 바탕화면 zip으로 저장 |
 
 로그에서 먼저 볼 줄:
@@ -175,7 +183,10 @@ IpadDisplay.exe --data <폴더>   데이터 폴더 변경 (기본 %LOCALAPPDATA%
 - `Starting capture #N with <인코더>: ffmpeg <전체 명령줄>` — 그대로 복사해 직접 실행해 볼 수 있음 (끝의 `pipe:1`을 `test.flv`로 바꾸면 파일로 저장)
 - `Stream generation N: <코덱> via <인코더>` — 스트림 (재)시작
 - `ffmpeg stopped (...)`, `Display change ...`, `Restart requested: ...` — 복구 동작
+- `Capture unavailable ...` / `Capture available again` — 잠금 화면 등으로 캡처가 막혔다가 풀림
 - `[Client cN] ...` — iPad 쪽 이벤트(연결, 디코더 오류, HEVC 전환 등)와 60초마다 통계
+  (`decodeMs`, `rafWaitMs`, `drawMs`: iPad에서 디코딩·화면 갱신 대기·그리기에 걸린 시간, `coalesced`: 화면 갱신 전에 더 새 프레임이 와서 건너뛴 프레임)
+- `[Client cN] slow rendering: ...` — iPad 쪽 그리기가 느릴 때 (분당 최대 1번)
 
 ## 문제 해결
 
@@ -218,6 +229,7 @@ dotnet run --project tools/IpadDisplay.DevServer -- --pattern moving --size 2752
 
 `--www`를 주면 내장 파일 대신 폴더의 파일을 제공하므로 수정 후 새로고침만 하면 됩니다.
 `--pattern sparse`는 2초마다 한 프레임만 내보내 `dup_frames=0`의 정적 화면을 흉내 냅니다.
+`--lock-file <경로>`를 주면 그 파일이 있는 동안 Windows 잠금 화면처럼 캡처가 실패합니다.
 
 ### 프로토콜 요약
 

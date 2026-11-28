@@ -5,7 +5,7 @@ using Microsoft.Extensions.Logging;
 
 namespace IpadDisplay.Core.Capture;
 
-public sealed record ProbeResult(string ProfileId, bool Ok, string Message, DateTime At, TimeSpan Took);
+public sealed record ProbeResult(string ProfileId, bool Ok, string Message, DateTime At, TimeSpan Took, bool CaptureUnavailable = false);
 
 /// <summary>
 /// Picks the first working encoder in priority order (NVENC -> AMF -> QSV -> x264) by actually running a short
@@ -32,6 +32,15 @@ public sealed class EncoderSelector
 
     public FfmpegInfo? Ffmpeg { get; set; }
 
+    /// <summary>
+    /// Set by the last <see cref="SelectAsync"/>: it returned null because capture itself was unavailable
+    /// (e.g. lock screen), not because encoders failed. No encoder was marked as failed in that case.
+    /// </summary>
+    public bool LastSelectCaptureUnavailable { get; private set; }
+
+    /// <summary>Error output of the probe that found capture unavailable.</summary>
+    public string LastCaptureUnavailableMessage { get; private set; } = "";
+
     public IReadOnlyList<ProbeResult> Results
     {
         get { lock (_results) return _results.Values.OrderBy(r => r.At).ToList(); }
@@ -52,6 +61,7 @@ public sealed class EncoderSelector
 
     public async Task<EncoderProfile?> SelectAsync(VideoCodec codec, CancellationToken ct)
     {
+        LastSelectCaptureUnavailable = false;
         if (Ffmpeg == null) return null;
         await _gate.WaitAsync(ct);
         try
@@ -66,6 +76,14 @@ public sealed class EncoderSelector
                     if (DateTime.UtcNow - prev.At < FailureExpiry) continue;
                 }
                 var r = await ProbeAsync(p, ct);
+                if (r.CaptureUnavailable)
+                {
+                    // Not this encoder's fault, and every other encoder would fail the same way: stop here
+                    // without recording anything, so the preferred encoder is used as soon as capture works.
+                    LastSelectCaptureUnavailable = true;
+                    LastCaptureUnavailableMessage = r.Message;
+                    return null;
+                }
                 lock (_results) _results[p.Id] = r;
                 if (r.Ok) return p;
             }
@@ -142,6 +160,11 @@ public sealed class EncoderSelector
     private ProbeResult Fail(EncoderProfile p, Stopwatch sw, string msg)
     {
         msg = msg.Trim();
+        if (_source.IsCaptureUnavailable(msg))
+        {
+            _log.LogDebug("Probe {Id}: capture unavailable ({Message})", p.Id, msg.Replace("\n", " | "));
+            return new ProbeResult(p.Id, false, msg, DateTime.UtcNow, sw.Elapsed, CaptureUnavailable: true);
+        }
         _log.LogInformation("Encoder {Id} not usable: {Message}", p.Id, msg.Replace("\n", " | "));
         return new ProbeResult(p.Id, false, msg, DateTime.UtcNow, sw.Elapsed);
     }
