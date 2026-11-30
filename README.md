@@ -110,8 +110,8 @@ cd ipad-display
    4. 디스플레이 열기 → Safari 공유 버튼 → **홈 화면에 추가**
 5. 이후에는 **iPad 홈 화면의 iPad Display 앱을 열면 켜지고, 닫으면 꺼집니다.** PC에서 누를 것은 없습니다.
    - 앱을 열면: 가상 모니터가 iPad 해상도로 붙고(마지막으로 둔 위치에) 화면 전송이 시작됩니다.
-   - 앱을 닫거나 다른 앱으로 가면: 30초 뒤 가상 모니터가 떨어지고(그 모니터의 창은 Windows가 주 모니터로 옮김) 캡처도 멈춥니다.
-     30초 안에 돌아오면 그대로 이어집니다.
+   - 앱을 닫거나 다른 앱으로 가면: 5초 뒤 가상 모니터가 떨어집니다(그 모니터의 창은 Windows가 주 모니터로 옮김).
+     5초 안에 돌아오면 그대로 이어집니다. 시간은 `VirtualDisplayOffDelaySeconds`로 바꿀 수 있습니다.
    - PC가 꺼져 있거나 호스트가 재시작되어도 iPad 앱은 자동으로 다시 연결합니다.
 
 > 화면 자동 잠금을 막으려고 Wake Lock을 요청하지만, iPadOS 버전에 따라 홈 화면 앱에서 동작하지 않을 수 있습니다.
@@ -211,7 +211,7 @@ iPad Pro 13" 해상도를 가로·세로 두 방향 모두 추가합니다 (다�
 
 ### 주의
 
-- 가상 모니터는 **iPad가 연결된 동안에만** 데스크톱에 붙어 있습니다 (`ManageVirtualDisplay`). iPad 연결이 끊기고 30초
+- 가상 모니터는 **iPad가 연결된 동안에만** 데스크톱에 붙어 있습니다 (`ManageVirtualDisplay`). iPad 연결이 끊기고 5초
   (`VirtualDisplayOffDelaySeconds`) 뒤, 그리고 호스트를 종료할 때 떨어집니다. 위치·해상도는 기억해 두었다가 다음에 같은 자리에 붙입니다.
   드라이버는 설치된 채로 남고, Windows 설정 › 디스플레이에서 "이 디스플레이 연결 끊기"를 누른 것과 같은 상태가 됩니다.
 - 드라이버 문서에 따르면 **GPU 드라이버를 업데이트하기 전에는 Virtual Display Driver를 제거**하는 것이 좋습니다.
@@ -261,7 +261,7 @@ iPad 화면을 만지면 PC 마우스로 동작합니다 (캡처 중인 모니�
 | `Display` | `auto` | 캡처할 모니터: `auto`(가상 디스플레이 우선, 없으면 주 모니터), `primary`, `DISPLAY3` 같은 장치 이름, `index:N`. 트레이 메뉴에서도 선택 |
 | `AutoResolution` | true | 가상 디스플레이를 iPad 해상도·방향에 자동으로 맞춤 (실제 모니터는 바꾸지 않음) |
 | `ManageVirtualDisplay` | true | iPad가 연결된 동안에만 가상 모니터를 붙이고, 끊기면 떼기 |
-| `VirtualDisplayOffDelaySeconds` | 30 | 마지막 iPad가 끊긴 뒤 가상 모니터를 떼기까지 기다리는 시간(초) |
+| `VirtualDisplayOffDelaySeconds` | 5 | 마지막 iPad가 끊긴 뒤 가상 모니터를 떼기까지 기다리는 시간(초) |
 | `StartWithWindows` | true | Windows 로그인 시 트레이로 자동 실행 (트레이 메뉴에서도 전환) |
 | `AllowInput` | true | iPad 터치·펜슬로 PC 조작 허용 (트레이 메뉴에서도 전환) |
 | `PenMode` | `pen` | 애플 펜슬: `pen`(Windows 펜, 필압·기울기·호버) 또는 `mouse` |

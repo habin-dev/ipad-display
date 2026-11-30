@@ -43,7 +43,7 @@ public sealed class HostOptions
     public bool ManageVirtualDisplay { get; set; } = true;
 
     /// <summary>Grace period before the virtual display is detached, so a brief iPad sleep/app switch does not shuffle windows.</summary>
-    public int VirtualDisplayOffDelaySeconds { get; set; } = 30;
+    public int VirtualDisplayOffDelaySeconds { get; set; } = 5;
 
     /// <summary>Start the host (in the tray) when you sign in to Windows.</summary>
     public bool StartWithWindows { get; set; } = true;
