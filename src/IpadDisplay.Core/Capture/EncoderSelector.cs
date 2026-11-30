@@ -134,7 +134,7 @@ public sealed class EncoderSelector
             }
             if (!gotKey || resolver.Config == null)
             {
-                await Task.WhenAny(proc.Exited, Task.Delay(1000, CancellationToken.None));
+                await proc.WaitForExitAndOutputAsync(TimeSpan.FromSeconds(2));
                 var tail = proc.StderrTail(6);
                 return Fail(p, sw, string.IsNullOrWhiteSpace(tail) ? "no keyframe produced" : tail);
             }
@@ -149,6 +149,7 @@ public sealed class EncoderSelector
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
+            if (proc != null) await proc.WaitForExitAndOutputAsync(TimeSpan.FromSeconds(1));
             return Fail(p, sw, ex.Message + " " + proc?.StderrTail(6));
         }
         finally
