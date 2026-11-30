@@ -15,6 +15,8 @@ internal static class Program
           IpadDisplay.exe                 tray app (normal use)
           IpadDisplay.exe --console       same, with the log printed to a console window
           IpadDisplay.exe --data <dir>    use another data directory (default %LOCALAPPDATA%\IpadDisplay)
+          IpadDisplay.exe --self-test-input [--out <file>]
+                                          check that pen (hover only, no click) can be injected
           IpadDisplay.exe --list-displays [--out <file>]
                                           print monitors as the capture sees them (and the one "auto" picks)
         """;
@@ -32,6 +34,7 @@ internal static class Program
             return 0;
         }
         if (args.Contains("--list-displays")) return ListDisplays(args);
+        if (args.Contains("--self-test-input")) return SelfTestInput(args);
         if (console && !Native.AttachConsole(-1)) Native.AllocConsole();
         if (console)
         {
@@ -63,6 +66,8 @@ internal static class Program
             Source = new DdaGrabSource(() => runtimeRef?.Displays.ResolveTarget() ?? new CaptureTarget(0, options.OutputIndex)),
             EchoLogToConsole = console,
             DisplayProvider = new WindowsDisplayProvider(),
+            InputInjector = new WindowsInputInjector(),
+            PenInjector = new WindowsPenInjector(),
         });
         runtimeRef = runtime;
         foreach (var w in warnings) runtime.Log.LogWarning("{Warning}", w);
@@ -87,6 +92,42 @@ internal static class Program
         // Off the UI thread: the WinForms sync context is gone once the loop has ended.
         Task.Run(() => runtime.DisposeAsync().AsTask()).Wait(TimeSpan.FromSeconds(8));
         return 0;
+    }
+
+    /// <summary>
+    /// Diagnostic: inject a pen hover at the current cursor position and take the pen out of range again
+    /// (no contact, no click), plus a mouse move to where the cursor already is. Verifies the native layouts.
+    /// </summary>
+    private static int SelfTestInput(string[] args)
+    {
+        string? outFile = null;
+        for (int i = 0; i < args.Length - 1; i++) if (args[i] == "--out") outFile = args[i + 1];
+        var sb = new StringBuilder();
+        int code = 0;
+        var pos = Cursor.Position;
+        try
+        {
+            new WindowsInputInjector().MoveTo(pos.X, pos.Y);
+            sb.AppendLine($"mouse: OK (moved to current position {pos.X},{pos.Y})");
+        }
+        catch (Exception ex) { sb.AppendLine("mouse: FAILED " + ex.Message); code = 2; }
+        using var pen = new WindowsPenInjector();
+        try
+        {
+            pen.Inject(Core.Input.PenPhase.Hover, new Core.Input.PenSample(pos.X, pos.Y, 0, 10, -5, 0));
+            pen.Inject(Core.Input.PenPhase.Hover, new Core.Input.PenSample(pos.X + 1, pos.Y, 0, 10, -5, 0));
+            pen.Inject(Core.Input.PenPhase.Leave, new Core.Input.PenSample(pos.X + 1, pos.Y, 0, 0, 0, 0));
+            sb.AppendLine("pen: OK (hover + leave injected)");
+        }
+        catch (Exception ex) { sb.AppendLine("pen: FAILED " + ex.Message); code = 3; }
+        if (outFile != null) File.WriteAllText(outFile, sb.ToString());
+        else
+        {
+            if (!Native.AttachConsole(-1)) Native.AllocConsole();
+            Console.WriteLine();
+            Console.Write(sb.ToString());
+        }
+        return code;
     }
 
     /// <summary>Diagnostic: monitors as ddagrab sees them, their modes, and what "auto" would capture.</summary>

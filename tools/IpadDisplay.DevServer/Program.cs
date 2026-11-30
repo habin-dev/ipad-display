@@ -27,6 +27,9 @@ await using var rt = new HostRuntime(new HostRuntimeSettings
     // --fake-displays: a primary monitor plus a "Virtual Display Driver" monitor whose mode changes are only
     // recorded, to exercise display selection and auto-resolution without Windows.
     DisplayProvider = args.Contains("--fake-displays") ? new FakeDisplayProvider() : null,
+    // --input-log <file>: record injected mouse input instead of moving a real cursor.
+    InputInjector = Arg("--input-log") is { } inputLog ? new RecordingInputInjector(inputLog) : null,
+    PenInjector = Arg("--input-log") is { } penLog ? new RecordingInputInjector(penLog) : null,
 });
 await rt.StartAsync();
 
@@ -34,6 +37,18 @@ var done = new TaskCompletionSource();
 using var sigInt = System.Runtime.InteropServices.PosixSignalRegistration.Create(System.Runtime.InteropServices.PosixSignal.SIGINT, c => { c.Cancel = true; done.TrySetResult(); });
 using var sigTerm = System.Runtime.InteropServices.PosixSignalRegistration.Create(System.Runtime.InteropServices.PosixSignal.SIGTERM, c => { c.Cancel = true; done.TrySetResult(); });
 await done.Task;
+
+/// <summary>Writes every injected mouse primitive as a line ("move X Y", "button Left down", "wheel DY DX").</summary>
+sealed class RecordingInputInjector(string path) : IpadDisplay.Core.Input.IInputInjector, IpadDisplay.Core.Input.IPenInjector
+{
+    public void Inject(IpadDisplay.Core.Input.PenPhase phase, IpadDisplay.Core.Input.PenSample s) =>
+        Write($"pen {phase} {s.X} {s.Y} p{s.Pressure} t{s.TiltX},{s.TiltY}");
+    private readonly object _lock = new();
+    private void Write(string line) { lock (_lock) File.AppendAllText(path, line + "\n"); }
+    public void MoveTo(int x, int y) => Write($"move {x} {y}");
+    public void Button(IpadDisplay.Core.Input.MouseButton button, bool down) => Write($"button {button} {(down ? "down" : "up")}");
+    public void Wheel(int dy, int dx) => Write($"wheel {dy} {dx}");
+}
 
 sealed class FakeDisplayProvider : IDisplayProvider
 {

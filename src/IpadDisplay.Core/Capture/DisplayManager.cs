@@ -30,6 +30,9 @@ public sealed class DisplayManager
 
     public bool Available => _provider != null;
     public DisplayChoice? LastChoice { get; private set; }
+
+    /// <summary>Desktop rectangle of the monitor being captured (input target), if known.</summary>
+    public Input.ScreenRect? CurrentRect => LastChoice?.Display is { } d ? new Input.ScreenRect(d.X, d.Y, d.Width, d.Height) : null;
     public IReadOnlyList<DisplayOutput> LastDisplays { get; private set; } = Array.Empty<DisplayOutput>();
 
     /// <summary>Last requested iPad resolution (device pixels, current orientation).</summary>

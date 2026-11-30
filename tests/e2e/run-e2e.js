@@ -17,6 +17,7 @@ const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ipad-display-e2e-'));
 const HTTP = 18180, HTTPS = 18543;
 const base = `https://127.0.0.1:${HTTPS}`;
 const lockFile = path.join(dataDir, 'locked'); // exists = DevServer simulates the Windows lock screen
+const inputLog = path.join(dataDir, 'input.log'); // DevServer records injected mouse input here
 
 let server = null;
 let failures = 0;
@@ -220,7 +221,7 @@ async function main() {
 
   // P1: the host picks the virtual display and switches it to the iPad's resolution, following rotation.
   await stopServer();
-  startServer(['--fake-displays']);
+  startServer(['--fake-displays', '--input-log', inputLog]);
   await waitFor('server up', async () => (await fetch(`http://127.0.0.1:${HTTP}/api/ping`)).ok);
   await step('virtual display follows iPad resolution and rotation', async () => {
     const ctx3 = await browser.newContext({ ignoreHTTPSErrors: true, viewport: { width: 1024, height: 768 }, deviceScaleFactor: 2 });
@@ -240,6 +241,93 @@ async function main() {
     if (!/Switched DISPLAY2 from 2048x1536@60Hz to 1536x2048@60Hz/.test(logs)) throw new Error('no portrait switch in log');
     console.log('        (DISPLAY2 1920x1080 -> 2048x1536 (landscape) -> 1536x2048 (portrait))');
     await ctx3.close();
+  });
+
+  // P2: touch gestures become mouse input on the captured (fake) virtual display at x=1920.
+  await step('touch gestures -> mouse input on the virtual display', async () => {
+    const ctx4 = await browser.newContext({ ignoreHTTPSErrors: true, viewport: { width: 1024, height: 768 }, deviceScaleFactor: 2, hasTouch: true });
+    const p = await ctx4.newPage();
+    await p.goto(base + '/');
+    await waitFor('decoding', async () => (await stats(p))?.decoded > 5, 20000);
+    await waitFor('virtual display at 2048x1536', async () => ((await status()).display.selected || '').startsWith('DISPLAY2 2048x1536'), 10000);
+    // Test pattern is 1280x720, drawn into a 2048x1536 canvas: 2048x1152 at y=192. Desktop rect: x 1920, 2048x1536.
+    const cdp = await ctx4.newCDPSession(p);
+    const touch = (type, pts) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: pts.map(([x, y], i) => ({ x, y, id: i + 1 })) });
+    const lines = () => (fs.existsSync(inputLog) ? fs.readFileSync(inputLog, 'utf8').trim().split('\n').filter(Boolean) : []);
+    const reset = () => fs.writeFileSync(inputLog, '');
+    const settle = () => new Promise(r => setTimeout(r, 400));
+
+    reset();
+    await touch('touchStart', [[512, 384]]); await touch('touchEnd', []); await settle();
+    let l = lines();
+    if (!(l.includes('move 2944 768') && l.indexOf('button Left down') >= 0 && l.indexOf('button Left up') > l.indexOf('button Left down')))
+      throw new Error('tap -> left click at 2944,768 expected, got: ' + l.join(' | '));
+
+    reset();
+    await touch('touchStart', [[256, 288]]); await new Promise(r => setTimeout(r, 800)); await touch('touchEnd', []); await settle();
+    l = lines();
+    if (!(l.includes('move 2432 512') && l.includes('button Right down') && l.includes('button Right up') && !l.some(x => x.startsWith('button Left'))))
+      throw new Error('long press -> right click at 2432,512 expected, got: ' + l.join(' | '));
+
+    reset();
+    await touch('touchStart', [[300, 300]]);
+    for (let i = 1; i <= 10; i++) await touch('touchMove', [[300 + i * 10, 300 + i * 5]]);
+    await touch('touchEnd', []); await settle();
+    l = lines();
+    const down = l.indexOf('button Left down'), up = l.lastIndexOf('button Left up');
+    if (!(down >= 0 && up > down && l.slice(down, up).filter(x => x.startsWith('move')).length >= 5))
+      throw new Error('drag -> left down, moves, left up expected, got: ' + l.join(' | '));
+
+    reset();
+    await touch('touchStart', [[400, 500], [600, 500]]);
+    for (let i = 1; i <= 10; i++) await touch('touchMove', [[400, 500 - i * 10], [600, 500 - i * 10]]); // fingers up 100 px
+    await touch('touchEnd', []); await settle();
+    l = lines();
+    const wheel = l.filter(x => x.startsWith('wheel')).map(x => +x.split(' ')[1]).reduce((a, b) => a + b, 0);
+    if (!(wheel <= -250 && wheel >= -350) || l.some(x => x.startsWith('button')))
+      throw new Error(`two-finger scroll up 100px -> wheel about -300 and no clicks expected, got ${wheel}: ` + l.join(' | '));
+
+    // Disconnect in the middle of a drag: the host must release the button.
+    reset();
+    await touch('touchStart', [[300, 300]]);
+    for (let i = 1; i <= 4; i++) await touch('touchMove', [[300 + i * 15, 300]]);
+    await waitFor('drag started', async () => lines().includes('button Left down'), 3000, 50);
+    await ctx4.close();
+    await waitFor('left button released after disconnect', async () => lines().includes('button Left up'), 20000);
+    console.log(`        (tap, long press, drag, two-finger scroll (wheel ${wheel}), release on disconnect)`);
+  });
+
+  // P3: a pen pointer (pressure + tilt) becomes Windows pen input; hover before contact; palm rejection.
+  await step('Apple Pencil -> pen with pressure, tilt and hover', async () => {
+    const ctx5 = await browser.newContext({ ignoreHTTPSErrors: true, viewport: { width: 1024, height: 768 }, deviceScaleFactor: 2, hasTouch: true });
+    const p = await ctx5.newPage();
+    await p.goto(base + '/');
+    await waitFor('decoding', async () => (await stats(p))?.decoded > 5, 20000);
+    await waitFor('virtual display at 2048x1536', async () => ((await status()).display.selected || '').startsWith('DISPLAY2 2048x1536'), 10000);
+    const cdp = await ctx5.newCDPSession(p);
+    const penEv = (type, x, y, extra = {}) => cdp.send('Input.dispatchMouseEvent', { type, x, y, pointerType: 'pen', ...extra });
+    const lines = () => (fs.existsSync(inputLog) ? fs.readFileSync(inputLog, 'utf8').trim().split('\n').filter(Boolean) : []);
+    fs.writeFileSync(inputLog, '');
+
+    await penEv('mouseMoved', 512, 384);                                                   // hover
+    await penEv('mousePressed', 512, 384, { button: 'left', buttons: 1, clickCount: 1, force: 0.5, tiltX: 30, tiltY: -20 });
+    for (let i = 1; i <= 5; i++) await penEv('mouseMoved', 512 + i * 10, 384, { button: 'left', buttons: 1, force: 0.5 + i * 0.1, tiltX: 30, tiltY: -20 });
+    // Palm: a finger touching while the pencil is down must be ignored.
+    const touch = (type, pts) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: pts.map(([x, y], i) => ({ x, y, id: i + 1 })) });
+    await touch('touchStart', [[100, 600]]); await touch('touchEnd', []);
+    await penEv('mouseReleased', 562, 384, { button: 'left', buttons: 0, clickCount: 1 });
+    await new Promise(r => setTimeout(r, 500));
+    const l = lines();
+    const idx = k => l.findIndex(x => x.startsWith('pen ' + k));
+    if (!(idx('Hover') >= 0 && idx('Down') > idx('Hover') && idx('Up') > idx('Down')))
+      throw new Error('expected pen Hover, Down, Move..., Up: ' + l.join(' | '));
+    const down = l[idx('Down')];
+    if (!/^pen Down 2944 768 p512 t30,-20$/.test(down)) throw new Error('down sample wrong: ' + down);
+    const pressures = l.filter(x => x.startsWith('pen Move')).map(x => +x.match(/ p(\d+)/)[1]);
+    if (!(pressures.length >= 4 && pressures[pressures.length - 1] > pressures[0])) throw new Error('pressure should rise: ' + pressures);
+    if (l.some(x => x.startsWith('button'))) throw new Error('palm/finger produced a mouse click while the pencil was down: ' + l.join(' | '));
+    console.log(`        (hover -> down p512 tilt 30/-20 -> pressure ${pressures.join(',')} -> up; palm ignored)`);
+    await ctx5.close();
   });
 
   await step('client logs reach the host log', async () => {
