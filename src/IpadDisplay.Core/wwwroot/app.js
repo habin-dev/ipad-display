@@ -201,6 +201,7 @@
 
   function scheduleReconnect(why) {
     clearTimeout(state.reconnectTimer);
+    if (document.visibilityState === 'hidden') return; // dormant until the app is visible again
     clearTimeout(state.connectTimer);
     state.connecting = false;
     state.stats.reconnects++;
@@ -532,7 +533,22 @@
     }
   }
 
+  // Closing the app / switching away = "monitor off": disconnect right away so the host starts its
+  // grace timer (then detaches the virtual display). Coming back reconnects immediately.
+  function goDormant() {
+    clearTimeout(state.reconnectTimer);
+    clearTimeout(state.connectTimer);
+    const ws = state.ws;
+    state.ws = null;
+    if (ws) {
+      log('info', 'hidden: disconnecting');
+      try { ws.onclose = null; ws.close(1000, 'app hidden'); } catch { }
+    }
+  }
+  window.addEventListener('pagehide', goDormant);
+
   document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') { goDormant(); return; }
     if (document.visibilityState !== 'visible') return;
     log('info', 'became visible');
     keepAwake();

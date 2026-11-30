@@ -355,8 +355,7 @@ public sealed class PipelineSupervisor
                 }
             }
             // EOF: ffmpeg exited on its own (e.g. display mode change, device lost, crash).
-            var exited = await Task.WhenAny(proc.Exited, Task.Delay(3000, CancellationToken.None));
-            var code = exited == proc.Exited ? proc.Exited.Result : (int?)null;
+            var code = await proc.WaitForExitAndOutputAsync(TimeSpan.FromSeconds(3));
             result = new RunResult(RunEnd.Exited, $"ffmpeg exited (code {code?.ToString() ?? "?"}) {proc.StderrTail(5)}".Trim(), sw.Elapsed, frames);
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
@@ -377,6 +376,7 @@ public sealed class PipelineSupervisor
         }
         catch (Exception ex)
         {
+            await proc.WaitForExitAndOutputAsync(TimeSpan.FromSeconds(1));
             result = new RunResult(RunEnd.Failed, $"{ex.Message} {proc.StderrTail(5)}".Trim(), sw.Elapsed, frames);
         }
         finally

@@ -54,6 +54,14 @@ internal sealed unsafe class WindowsDisplayProvider : IDisplayProvider
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     private static extern int ChangeDisplaySettingsEx(string lpszDeviceName, ref Native.DEVMODE lpDevMode, IntPtr hwnd, uint dwflags, IntPtr lParam);
 
+    // Applies changes staged with CDS_NORESET (device and mode both null).
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, EntryPoint = "ChangeDisplaySettingsExW")]
+    private static extern int ApplyDisplaySettings(IntPtr lpszDeviceName, IntPtr lpDevMode, IntPtr hwnd, uint dwflags, IntPtr lParam);
+
+    private const int DM_POSITION = 0x20;
+    private const uint CDS_NORESET = 0x10000000;
+    private const int DISPLAY_DEVICE_ATTACHED_TO_DESKTOP = 0x1;
+
     private const int DM_PELSWIDTH = 0x80000, DM_PELSHEIGHT = 0x100000, DM_DISPLAYFREQUENCY = 0x400000;
     private const uint CDS_UPDATEREGISTRY = 0x1;
 
@@ -136,6 +144,61 @@ internal sealed unsafe class WindowsDisplayProvider : IDisplayProvider
         }
         return map;
     }
+
+    public IReadOnlyList<string> GetDetachedVirtualDevices()
+    {
+        var list = new List<string>();
+        for (uint i = 0; i < 64; i++)
+        {
+            var dd = new DISPLAY_DEVICE { cb = Marshal.SizeOf<DISPLAY_DEVICE>() };
+            if (!EnumDisplayDevices(null, i, ref dd, 0)) break;
+            if ((dd.StateFlags & DISPLAY_DEVICE_ATTACHED_TO_DESKTOP) != 0) continue;
+            var mon = new DISPLAY_DEVICE { cb = Marshal.SizeOf<DISPLAY_DEVICE>() };
+            string? monitor = EnumDisplayDevices(dd.DeviceName, 0, ref mon, 0) ? mon.DeviceString : null;
+            if (DisplayOutput.LooksVirtual(dd.DeviceString, monitor)) list.Add(dd.DeviceName);
+        }
+        return list;
+    }
+
+    public bool TryAttach(string deviceName, DisplayMode mode, int x, int y, out string error)
+    {
+        var dm = new Native.DEVMODE { dmSize = (short)Marshal.SizeOf<Native.DEVMODE>() };
+        dm.dmFields = DM_POSITION | DM_PELSWIDTH | DM_PELSHEIGHT | DM_DISPLAYFREQUENCY;
+        dm.dmPositionX = x;
+        dm.dmPositionY = y;
+        dm.dmPelsWidth = mode.Width;
+        dm.dmPelsHeight = mode.Height;
+        dm.dmDisplayFrequency = mode.RefreshHz;
+        return Stage(deviceName, ref dm, out error);
+    }
+
+    public bool TryDetach(string deviceName, out string error)
+    {
+        // Width/height 0 at the origin detaches the monitor from the desktop (it stays installed).
+        var dm = new Native.DEVMODE { dmSize = (short)Marshal.SizeOf<Native.DEVMODE>() };
+        dm.dmFields = DM_POSITION | DM_PELSWIDTH | DM_PELSHEIGHT;
+        return Stage(deviceName, ref dm, out error);
+    }
+
+    private static bool Stage(string deviceName, ref Native.DEVMODE dm, out string error)
+    {
+        int r = ChangeDisplaySettingsEx(deviceName, ref dm, IntPtr.Zero, CDS_UPDATEREGISTRY | CDS_NORESET, IntPtr.Zero);
+        if (r == 0) r = ApplyDisplaySettings(IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, 0, IntPtr.Zero);
+        error = r == 0 ? "" : DispChange(r);
+        return r == 0;
+    }
+
+    private static string DispChange(int r) => r switch
+    {
+        1 => "restart required (DISP_CHANGE_RESTART)",
+        -1 => "DISP_CHANGE_FAILED",
+        -2 => "mode not supported (DISP_CHANGE_BADMODE)",
+        -3 => "registry write failed (DISP_CHANGE_NOTUPDATED)",
+        -4 => "bad flags",
+        -5 => "bad parameters",
+        -6 => "bad dual view",
+        _ => $"ChangeDisplaySettingsEx returned {r}",
+    };
 
     public IReadOnlyList<DisplayMode> GetModes(string deviceName)
     {

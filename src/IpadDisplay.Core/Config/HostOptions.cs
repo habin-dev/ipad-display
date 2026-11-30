@@ -37,6 +37,18 @@ public sealed class HostOptions
     public bool AutoResolution { get; set; } = true;
 
     /// <summary>
+    /// Attach the virtual display to the desktop only while an iPad is connected, and detach it
+    /// <see cref="VirtualDisplayOffDelaySeconds"/> after the last iPad disconnects (and when the host exits).
+    /// </summary>
+    public bool ManageVirtualDisplay { get; set; } = true;
+
+    /// <summary>Grace period before the virtual display is detached, so a brief iPad sleep/app switch does not shuffle windows.</summary>
+    public int VirtualDisplayOffDelaySeconds { get; set; } = 5;
+
+    /// <summary>Start the host (in the tray) when you sign in to Windows.</summary>
+    public bool StartWithWindows { get; set; } = true;
+
+    /// <summary>
     /// P2: let the iPad control the mouse (tap = click, drag, long press = right click, two-finger scroll).
     /// Anyone who can reach the host on the LAN could then control the PC; turn off on untrusted networks.
     /// </summary>
@@ -142,6 +154,7 @@ public sealed class HostOptions
         Quality = Math.Clamp(Quality, 0, 51);
         GopSeconds = Math.Clamp(GopSeconds, 0.25, 10);
         IdleStopSeconds = Math.Max(0, IdleStopSeconds);
+        VirtualDisplayOffDelaySeconds = Math.Clamp(VirtualDisplayOffDelaySeconds, 0, 3600);
         StallRestartSeconds = Math.Max(0, StallRestartSeconds);
         MaxQueueDelayMs = Math.Clamp(MaxQueueDelayMs, 20, 5000);
         MaxQueueBytes = Math.Clamp(MaxQueueBytes, 256 * 1024, 256 * 1024 * 1024);

@@ -27,10 +27,10 @@ Windows 호스트 (C# .NET 8 트레이 앱)                                     
 이 저장소의 개발 환경(Linux)에서 확인한 것:
 
 - 전체 솔루션 빌드(Windows 트레이 앱 포함), `win-x64` 자체 포함 단일 exe publish 성공
-- 단위 테스트 64개 (FLV 파서, 코덱 문자열, 혼잡 제어, GOP 재전송, 인증서 체인, 설정, ffmpeg 명령 구성)
+- 단위 테스트 67개 (FLV 파서, 코덱 문자열, 혼잡 제어, GOP 재전송, 인증서 체인, 설정, ffmpeg 명령 구성)
 - **종단 간 테스트**: 실제 ffmpeg(libx264/libx265) → 호스트 → WebSocket → 헤드리스 Chromium WebCodecs 디코딩.
   ffmpeg 강제 종료 복구, 재시작 요청, 디코더 오류 복구, 호스트 재시작 후 자동 재연결,
-  잠금 화면 대기·해제 후 복귀, 정적 화면 중간 참여(GOP 캐시), HEVC 실패 시 H.264 자동 전환, 가상 디스플레이 해상도·회전 맞춤(가짜 디스플레이), 터치 제스처→마우스 입력(탭·길게 누르기·드래그·두 손가락 스크롤·끊김 시 버튼 해제), 펜(호버·필압·기울기·손바닥 무시), 클라이언트 로그 수집까지 14개 시나리오 통과
+  잠금 화면 대기·해제 후 복귀, 정적 화면 중간 참여(GOP 캐시), HEVC 실패 시 H.264 자동 전환, 가상 디스플레이 해상도·회전 맞춤(가짜 디스플레이), 터치 제스처→마우스 입력(탭·길게 누르기·드래그·두 손가락 스크롤·끊김 시 버튼 해제), 펜(호버·필압·기울기·손바닥 무시), iPad 연결에 따른 가상 모니터 붙이기/떼기, 클라이언트 로그 수집까지 15개 시나리오 통과
 
 실기(Windows 11, NVIDIA GPU, ffmpeg 9.1, iPad Pro 13" M4 / Safari, Wi-Fi)에서 확인한 것:
 
@@ -91,7 +91,9 @@ cd ipad-display
 
 1. **ffmpeg 배치**: `ffmpeg.exe`를 `IpadDisplay.exe`와 같은 폴더에 두세요.
    (또는 `%LOCALAPPDATA%\IpadDisplay\ffmpeg\bin\ffmpeg.exe`, PATH, 또는 `config.json`의 `FfmpegPath`)
-2. **실행**: `IpadDisplay.exe`를 실행하면 알림 영역(트레이)에 모니터 모양 아이콘이 생깁니다.
+2. **실행**: `IpadDisplay.exe`를 더블클릭하면 알림 영역(트레이)에 모니터 모양 아이콘이 생깁니다 (cmd 창 필요 없음).
+   처음 실행할 때 **Windows 시작 시 자동 실행**이 등록되므로, 이후에는 PC를 켜면 트레이에서 조용히 대기합니다
+   (트레이 메뉴에서 끌 수 있음).
    - 아이콘 색: 파랑=대기, 노랑=캡처 시작 중, 초록=전송 중, 주황=복구 중, 회색=캡처 대기(잠금 화면 등), 빨강=ffmpeg 문제
    - 처음 실행 시 Windows 방화벽 창이 뜨면 **개인 네트워크** 허용
 3. **방화벽(유선 직결 시 필수)**: USB-C 이더넷으로 PC와 iPad를 직접 연결하면 Windows가 그 연결을
@@ -106,7 +108,11 @@ cd ipad-display
    2. 설정 → 프로파일이 다운로드됨 → 설치
    3. **설정 › 일반 › 정보 › 인증서 신뢰 설정 → "iPad Display Local CA" 켜기** (빠뜨리기 쉬움) → "설치 확인" 버튼으로 확인
    4. 디스플레이 열기 → Safari 공유 버튼 → **홈 화면에 추가**
-5. 이후에는 홈 화면의 **iPad Display** 아이콘만 누르면 됩니다. PC가 꺼져 있거나 호스트가 재시작되어도 자동으로 다시 연결합니다.
+5. 이후에는 **iPad 홈 화면의 iPad Display 앱을 열면 켜지고, 닫으면 꺼집니다.** PC에서 누를 것은 없습니다.
+   - 앱을 열면: 가상 모니터가 iPad 해상도로 붙고(마지막으로 둔 위치에) 화면 전송이 시작됩니다.
+   - 앱을 닫거나 다른 앱으로 가면: 5초 뒤 가상 모니터가 떨어집니다(그 모니터의 창은 Windows가 주 모니터로 옮김).
+     5초 안에 돌아오면 그대로 이어집니다. 시간은 `VirtualDisplayOffDelaySeconds`로 바꿀 수 있습니다.
+   - PC가 꺼져 있거나 호스트가 재시작되어도 iPad 앱은 자동으로 다시 연결합니다.
 
 > 화면 자동 잠금을 막으려고 Wake Lock을 요청하지만, iPadOS 버전에 따라 홈 화면 앱에서 동작하지 않을 수 있습니다.
 > 그럴 땐 설정 › 디스플레이 및 밝기 › 자동 잠금 을 조정하세요.
@@ -122,7 +128,8 @@ cd ipad-display
 ### 실행 옵션
 
 ```
-IpadDisplay.exe                 트레이 앱 (일반 사용)
+IpadDisplay.exe                 트레이 앱 (일반 사용; 더블클릭)
+IpadDisplay.exe --autostart     Windows 시작 시 자동 실행용 (시작 알림 풍선 없이 조용히 대기)
 IpadDisplay.exe --console       콘솔 창에 로그를 실시간 출력 (문제 확인용)
 IpadDisplay.exe --data <폴더>   데이터 폴더 변경 (기본 %LOCALAPPDATA%\IpadDisplay)
 IpadDisplay.exe --list-displays 캡처할 수 있는 모니터 목록, 지원 해상도, "auto"가 고를 모니터 출력
@@ -204,8 +211,9 @@ iPad Pro 13" 해상도를 가로·세로 두 방향 모두 추가합니다 (다�
 
 ### 주의
 
-- 가상 모니터는 iPad가 연결되지 않았을 때도 Windows에 존재합니다. 창이 그쪽으로 열리면 `Win + Shift + ←/→`로 옮기거나,
-  쓰지 않을 때는 장치 관리자에서 Virtual Display Driver를 사용 안 함으로 두세요.
+- 가상 모니터는 **iPad가 연결된 동안에만** 데스크톱에 붙어 있습니다 (`ManageVirtualDisplay`). iPad 연결이 끊기고 5초
+  (`VirtualDisplayOffDelaySeconds`) 뒤, 그리고 호스트를 종료할 때 떨어집니다. 위치·해상도는 기억해 두었다가 다음에 같은 자리에 붙입니다.
+  드라이버는 설치된 채로 남고, Windows 설정 › 디스플레이에서 "이 디스플레이 연결 끊기"를 누른 것과 같은 상태가 됩니다.
 - 드라이버 문서에 따르면 **GPU 드라이버를 업데이트하기 전에는 Virtual Display Driver를 제거**하는 것이 좋습니다.
   화면이 안 나오는 문제가 생기면 `Win + P`로 표시 모드를 바꾸거나 안전 모드에서 장치를 제거하세요.
 - 제거: 설정 › 앱 › 설치된 앱 › Virtual Display Driver › 제거.
@@ -252,6 +260,9 @@ iPad 화면을 만지면 PC 마우스로 동작합니다 (캡처 중인 모니�
 | `Encoder` | `auto` | 특정 인코더 강제. 예: `h264_nvenc` |
 | `Display` | `auto` | 캡처할 모니터: `auto`(가상 디스플레이 우선, 없으면 주 모니터), `primary`, `DISPLAY3` 같은 장치 이름, `index:N`. 트레이 메뉴에서도 선택 |
 | `AutoResolution` | true | 가상 디스플레이를 iPad 해상도·방향에 자동으로 맞춤 (실제 모니터는 바꾸지 않음) |
+| `ManageVirtualDisplay` | true | iPad가 연결된 동안에만 가상 모니터를 붙이고, 끊기면 떼기 |
+| `VirtualDisplayOffDelaySeconds` | 5 | 마지막 iPad가 끊긴 뒤 가상 모니터를 떼기까지 기다리는 시간(초) |
+| `StartWithWindows` | true | Windows 로그인 시 트레이로 자동 실행 (트레이 메뉴에서도 전환) |
 | `AllowInput` | true | iPad 터치·펜슬로 PC 조작 허용 (트레이 메뉴에서도 전환) |
 | `PenMode` | `pen` | 애플 펜슬: `pen`(Windows 펜, 필압·기울기·호버) 또는 `mouse` |
 | `OutputIndex` | 0 | (P0 호환용) `Display`가 비어 있을 때만 쓰는 ddagrab `output_idx` |

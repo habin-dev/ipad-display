@@ -96,6 +96,29 @@ public sealed class FfmpegProcess : IDisposable
         else _suppressed++;
     }
 
+    /// <summary>
+    /// Waits for the process to exit AND for its stderr to be fully read. The exit event can fire before the
+    /// last stderr lines are delivered, and those lines decide whether a failure is the encoder's fault or a
+    /// locked screen. Returns the exit code, or null if it did not finish within the timeout.
+    /// </summary>
+    public async Task<int?> WaitForExitAndOutputAsync(TimeSpan timeout)
+    {
+        using var cts = new CancellationTokenSource(timeout);
+        try
+        {
+            await _process.WaitForExitAsync(cts.Token).ConfigureAwait(false); // also waits for redirected-stream EOF
+            return _process.ExitCode;
+        }
+        catch (OperationCanceledException)
+        {
+            return null;
+        }
+        catch (InvalidOperationException)
+        {
+            return Exited.IsCompleted ? Exited.Result : null;
+        }
+    }
+
     public string StderrTail(int lines = 15)
     {
         lock (_tailLock) return string.Join("\n", _tail.Skip(Math.Max(0, _tail.Count - lines)));
