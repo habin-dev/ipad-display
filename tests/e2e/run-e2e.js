@@ -330,6 +330,33 @@ async function main() {
     await ctx5.close();
   });
 
+  // The virtual display exists only while an iPad is connected.
+  await stopServer();
+  startServer(['--fake-displays', '--virtual-off', '1']);
+  await waitFor('server up', async () => (await fetch(`http://127.0.0.1:${HTTP}/api/ping`)).ok);
+  await step('virtual display attached while iPad connected, detached after it leaves', async () => {
+    await waitFor('detached with no iPad', async () => (await status()).display.virtualAttached === false, 10000);
+    const ctx6 = await browser.newContext({ ignoreHTTPSErrors: true, viewport: { width: 1024, height: 768 }, deviceScaleFactor: 2 });
+    const p = await ctx6.newPage();
+    const t0 = Date.now();
+    await p.goto(base + '/');
+    await waitFor('attached in iPad resolution', async () => {
+      const d = (await status()).display;
+      return d.virtualAttached === true && (d.selected || '').startsWith('DISPLAY2 2048x1536');
+    }, 10000);
+    const attachMs = Date.now() - t0;
+    await waitFor('decoding', async () => (await stats(p))?.decoded > 5, 20000);
+    const t1 = Date.now();
+    await ctx6.close();                                       // app closed
+    await waitFor('detached again', async () => (await status()).display.virtualAttached === false, 10000);
+    const detachMs = Date.now() - t1;
+    const logs = fs.readdirSync(path.join(dataDir, 'logs')).map(f => fs.readFileSync(path.join(dataDir, 'logs', f), 'utf8')).join('\n');
+    if (!/iPad connected: attached virtual display DISPLAY2 at 1920,0 as 2048x1536@60Hz/.test(logs) && !/attached virtual display DISPLAY2 at -?\d+,-?\d+ as 2048x1536@60Hz/.test(logs))
+      throw new Error('no attach line in host log');
+    if (!/Detached virtual display DISPLAY2 \(no iPad for 1 s\)/.test(logs)) throw new Error('no detach line in host log');
+    console.log(`        (attached ${attachMs} ms after opening, detached ${detachMs} ms after closing with a 1 s grace)`);
+  });
+
   await step('client logs reach the host log', async () => {
     const logs = fs.readdirSync(path.join(dataDir, 'logs')).map(f => fs.readFileSync(path.join(dataDir, 'logs', f), 'utf8')).join('\n');
     if (!/\[Client [^\]]+\] .*client [0-9a-f]+ start; caps/.test(logs)) throw new Error('no client start line in host log');

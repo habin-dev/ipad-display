@@ -40,6 +40,31 @@ public sealed class HostRuntime : IAsyncDisposable
     private WebServer? _web;
     private Timer? _certDebounce;
     private Timer? _inputWatchdog;
+    private Timer? _virtualOffTimer;
+    private readonly object _virtualOffLock = new();
+
+    /// <summary>
+    /// The virtual display follows the iPad: attached when one connects (done lazily by DisplayManager before
+    /// capture starts), detached after VirtualDisplayOffDelaySeconds without any iPad.
+    /// </summary>
+    private void OnClientsChangedForVirtualDisplay()
+    {
+        if (!Options.ManageVirtualDisplay || !Displays.Available) return;
+        lock (_virtualOffLock)
+        {
+            _virtualOffTimer?.Dispose();
+            _virtualOffTimer = null;
+            if (Hub.ClientCount > 0) return;
+            var delay = TimeSpan.FromSeconds(Options.VirtualDisplayOffDelaySeconds);
+            Log.LogInformation("No iPad connected; virtual display will be detached in {Sec} s unless one reconnects", (int)delay.TotalSeconds);
+            _virtualOffTimer = new Timer(_ =>
+            {
+                if (Hub.ClientCount > 0) return;
+                try { Displays.DetachVirtual($"no iPad for {(int)delay.TotalSeconds} s"); }
+                catch (Exception ex) { Log.LogWarning(ex, "Detaching the virtual display failed"); }
+            }, null, delay, Timeout.InfiniteTimeSpan);
+        }
+    }
 
     public HostRuntime(HostRuntimeSettings settings)
     {
@@ -58,7 +83,9 @@ public sealed class HostRuntime : IAsyncDisposable
         Selector = new EncoderSelector(settings.Source, settings.Options, Loggers.CreateLogger("EncoderSelector"));
         Supervisor = new PipelineSupervisor(settings.Options, settings.Source, Selector, Hub, Loggers.CreateLogger("Pipeline"), Loggers.CreateLogger("ffmpeg"));
         Certificates = new CertificateManager(settings.Paths.CertDir, Loggers.CreateLogger("Certificates"));
-        Displays = new DisplayManager(settings.Options, settings.DisplayProvider, Loggers.CreateLogger("Displays"));
+        Displays = new DisplayManager(settings.Options, settings.DisplayProvider, Loggers.CreateLogger("Displays"),
+            wanted: () => Hub.ClientCount > 0, statePath: Path.Combine(settings.Paths.DataDir, "virtual-display.json"));
+        Hub.ClientsChanged += OnClientsChangedForVirtualDisplay;
         Input = new Input.InputRouter(settings.Options, settings.InputInjector, () => Displays.CurrentRect, Loggers.CreateLogger("Input"));
         Pen = new Input.PenRouter(settings.Options, settings.PenInjector, settings.InputInjector, () => Displays.CurrentRect, Loggers.CreateLogger("Pen"));
         Assets = new EmbeddedAssets(overrideDir: settings.WwwOverrideDir);
@@ -107,6 +134,7 @@ public sealed class HostRuntime : IAsyncDisposable
         if (Displays.Available)
         {
             Displays.ResolveTarget(); // log the display layout and the chosen monitor at startup
+            OnClientsChangedForVirtualDisplay(); // no iPad yet: detach a leftover virtual display after the grace period
         }
         await _web.StartAsync(_cts.Token);
 
@@ -248,6 +276,11 @@ public sealed class HostRuntime : IAsyncDisposable
         if (_web != null) await _web.DisposeAsync();
         _certDebounce?.Dispose();
         _inputWatchdog?.Dispose();
+        lock (_virtualOffLock) _virtualOffTimer?.Dispose();
+        if (Options.ManageVirtualDisplay && Displays.Available)
+        {
+            try { Displays.DetachVirtual("host exit"); } catch (Exception ex) { Log.LogWarning(ex, "Detach on exit failed"); }
+        }
         Log.LogInformation("==== stopped ====");
         Loggers.Dispose();
         FileLogger.Dispose();

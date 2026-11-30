@@ -24,8 +24,13 @@ internal sealed class TrayContext : ApplicationContext
     private DisplayWatcher? _watcher;
     private string _lastProblemShown = "";
 
-    public TrayContext(HostRuntime rt)
+    private readonly bool _quietStart;
+    private readonly string? _dataDirArg;
+
+    public TrayContext(HostRuntime rt, bool quietStart = false, string? dataDirArg = null)
     {
+        _quietStart = quietStart;
+        _dataDirArg = dataDirArg;
         _rt = rt;
         _log = rt.Loggers.CreateLogger("Tray");
 
@@ -53,6 +58,14 @@ internal sealed class TrayContext : ApplicationContext
             SaveOptions();
         };
         menu.Items.Add(penItem);
+        var autoStart = new ToolStripMenuItem("Windows 시작 시 자동 실행") { CheckOnClick = true, Checked = rt.Options.StartWithWindows };
+        autoStart.Click += (_, _) =>
+        {
+            rt.Options.StartWithWindows = autoStart.Checked;
+            StartupRegistration.Apply(rt.Options.StartWithWindows, _dataDirArg, _log);
+            SaveOptions();
+        };
+        menu.Items.Add(autoStart);
         menu.Items.Add("이 PC에서 설정 페이지 열기", null, (_, _) => OpenUrl($"http://localhost:{rt.Options.HttpPort}/setup"));
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("캡처 다시 시작", null, (_, _) => rt.Supervisor.RequestRestart("tray menu", reprobeEncoders: true));
@@ -95,8 +108,9 @@ internal sealed class TrayContext : ApplicationContext
         {
             await _rt.StartAsync();
             _watcher = new DisplayWatcher(_rt);
-            var first = _rt.SetupUrls().FirstOrDefault() ?? $"http://<PC IP>:{_rt.Options.HttpPort}/setup";
-            _icon.ShowBalloonTip(5000, "iPad Display 실행 중", $"iPad Safari에서 {first} 를 여세요.", ToolTipIcon.Info);
+            // Auto-started at sign-in: stay silent; the iPad app turns the monitor on when opened.
+            if (!_quietStart)
+                _icon.ShowBalloonTip(5000, "iPad Display 실행 중", "iPad에서 iPad Display 앱을 열면 보조 모니터가 켜집니다.", ToolTipIcon.Info);
         }
         catch (Exception ex)
         {
@@ -150,11 +164,12 @@ internal sealed class TrayContext : ApplicationContext
         var line = _rt.FfmpegProblem ?? s.State switch
         {
             PipelineState.Streaming => $"전송 중: {s.CurrentProfile?.Id} · {fps:0} fps · {bps / 1e6:0.0} Mbit/s · iPad {_rt.Hub.ClientCount}대",
-            PipelineState.Idle => "대기 중: iPad 연결을 기다립니다",
+            PipelineState.Idle => "대기 중: iPad 앱을 열면 켜집니다",
             _ => $"{s.State}: {s.StateDetail}",
         };
         if (s.LastError != null && s.State != PipelineState.Streaming) line += $"  (최근 오류: {Truncate(s.LastError, 80)})";
         if (_rt.Displays.ResolutionWarning is { } warn) line += $"  ⚠ {Truncate(warn, 90)}";
+        if (_rt.Options.ManageVirtualDisplay && _rt.Displays.VirtualAttached is { } va) line += va ? "  · 가상 모니터 켜짐" : "  · 가상 모니터 꺼짐";
         _statusItem.Text = line;
         RefreshDisplayMenu();
 

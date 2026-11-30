@@ -21,8 +21,10 @@ public sealed record DisplayOutput(
     /// Heuristic: indirect-display (IddCx) virtual monitors, e.g. the open-source "Virtual Display Driver".
     /// The DXGI adapter is the GPU that renders them, so look at the display-device/driver and monitor names.
     /// </summary>
-    public bool IsVirtual => VirtualMarkers.Any(m =>
-        DriverName.Contains(m, StringComparison.OrdinalIgnoreCase) || MonitorName.Contains(m, StringComparison.OrdinalIgnoreCase));
+    public bool IsVirtual => LooksVirtual(DriverName, MonitorName);
+
+    public static bool LooksVirtual(string? driverName, string? monitorName) => VirtualMarkers.Any(m =>
+        (driverName ?? "").Contains(m, StringComparison.OrdinalIgnoreCase) || (monitorName ?? "").Contains(m, StringComparison.OrdinalIgnoreCase));
 
     internal static readonly string[] VirtualMarkers =
     {
@@ -44,9 +46,19 @@ public readonly record struct DisplayMode(int Width, int Height, int RefreshHz)
 /// <summary>Windows display enumeration and mode switching (implemented by the Windows host).</summary>
 public interface IDisplayProvider
 {
+    /// <summary>Monitors attached to the desktop (what can be captured).</summary>
     IReadOnlyList<DisplayOutput> GetDisplays();
     IReadOnlyList<DisplayMode> GetModes(string deviceName);
     bool TrySetMode(string deviceName, DisplayMode mode, out string error);
+
+    /// <summary>Virtual-display devices that exist but are currently detached from the desktop.</summary>
+    IReadOnlyList<string> GetDetachedVirtualDevices();
+
+    /// <summary>Attach a detached display to the desktop at (x, y) with the given mode.</summary>
+    bool TryAttach(string deviceName, DisplayMode mode, int x, int y, out string error);
+
+    /// <summary>Detach a display from the desktop (like "Disconnect this display" in Windows settings).</summary>
+    bool TryDetach(string deviceName, out string error);
 }
 
 public sealed record DisplayChoice(DisplayOutput? Display, string Reason, string? Warning);

@@ -21,11 +21,143 @@ public sealed class DisplayManager
     private (string Device, DisplayMode Mode, DateTime At)? _lastFailedSet;
     private string? _lastWarningLogged;
 
-    public DisplayManager(HostOptions options, IDisplayProvider? provider, ILogger log)
+    private readonly Func<bool> _wanted;
+    private readonly string? _statePath;
+    private VirtualState? _lastVirtual;
+
+    /// <summary>Last known place and mode of the virtual display, kept so re-attaching restores the user's layout.</summary>
+    private sealed record VirtualState(string Device, int X, int Y, int Width, int Height, int RefreshHz);
+
+    /// <param name="wanted">True while an iPad is connected: only then is a detached virtual display attached.</param>
+    /// <param name="statePath">File remembering the virtual display's position/mode between runs.</param>
+    public DisplayManager(HostOptions options, IDisplayProvider? provider, ILogger log, Func<bool>? wanted = null, string? statePath = null)
     {
         _options = options;
         _provider = provider;
         _log = log;
+        _wanted = wanted ?? (() => true);
+        _statePath = statePath;
+        _lastVirtual = LoadState();
+    }
+
+    /// <summary>Whether a virtual display is currently attached to the desktop (null when unknown).</summary>
+    public bool? VirtualAttached { get; private set; }
+
+    private bool SettingAllowsVirtual(string device)
+    {
+        var s = _options.Display;
+        if (string.Equals(s, "auto", StringComparison.OrdinalIgnoreCase)) return true;
+        return string.Equals(s.Replace(@"\\.\", ""), device.Replace(@"\\.\", ""), StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
+    /// iPad connected: attach the virtual display if it is detached (at the remembered position, in the iPad's
+    /// resolution when known). Real monitors are never touched. Caller holds the lock.
+    /// </summary>
+    private void EnsureVirtualAttachedLocked()
+    {
+        if (_provider == null || !_options.ManageVirtualDisplay || !_wanted()) return;
+        var attached = Refresh();
+        var virt = attached.FirstOrDefault(d => d.IsVirtual);
+        if (virt != null)
+        {
+            Remember(virt);
+            VirtualAttached = true;
+            return;
+        }
+        IReadOnlyList<string> detached;
+        try { detached = _provider.GetDetachedVirtualDevices(); }
+        catch (Exception ex) { _log.LogWarning(ex, "Listing detached displays failed"); return; }
+        var device = detached.FirstOrDefault(SettingAllowsVirtual);
+        if (device == null)
+        {
+            VirtualAttached = detached.Count > 0 ? false : null;
+            return;
+        }
+
+        var modes = _provider.GetModes(device);
+        DisplayMode? mode = null;
+        if (ClientResolution is { } want) mode = DisplaySelector.PickMode(modes, want.Width, want.Height, _options.FrameRate);
+        if (mode == null && _lastVirtual is { } last) mode = DisplaySelector.PickMode(modes, last.Width, last.Height, last.RefreshHz);
+        mode ??= modes.Count > 0 ? modes[0] : null;
+        if (mode == null)
+        {
+            _log.LogWarning("Virtual display {Device} reports no modes; cannot attach it", device);
+            return;
+        }
+
+        int x, y;
+        if (_lastVirtual is { } l && string.Equals(l.Device, device, StringComparison.OrdinalIgnoreCase)) (x, y) = (l.X, l.Y);
+        else
+        {
+            var primary = attached.FirstOrDefault(d => d.Primary) ?? attached.FirstOrDefault();
+            (x, y) = primary != null ? (primary.X - mode.Value.Width, primary.Y) : (0, 0); // left of the primary
+        }
+
+        if (_provider.TryAttach(device, mode.Value, x, y, out var error))
+        {
+            _log.LogInformation("iPad connected: attached virtual display {Device} at {X},{Y} as {Mode}", device.Replace(@"\\.\", ""), x, y, mode.Value);
+            VirtualAttached = true;
+            var now = Refresh().FirstOrDefault(d => d.IsVirtual);
+            if (now != null) Remember(now);
+            ModeChanged?.Invoke($"attached {device}");
+        }
+        else
+        {
+            _log.LogWarning("Could not attach virtual display {Device} ({Mode} at {X},{Y}): {Error}", device, mode.Value, x, y, error);
+        }
+    }
+
+    /// <summary>No iPad for a while (or host exit): detach virtual displays from the desktop.</summary>
+    public void DetachVirtual(string reason)
+    {
+        if (_provider == null || !_options.ManageVirtualDisplay) return;
+        lock (_lock)
+        {
+            foreach (var d in Refresh().Where(d => d.IsVirtual))
+            {
+                Remember(d);
+                if (_provider.TryDetach(d.DeviceName, out var error))
+                {
+                    _log.LogInformation("Detached virtual display {Display} ({Reason})", d.ShortName, reason);
+                    VirtualAttached = false;
+                    ModeChanged?.Invoke($"detached {d.ShortName}");
+                }
+                else
+                {
+                    _log.LogWarning("Could not detach virtual display {Display}: {Error}", d.ShortName, error);
+                }
+            }
+            Refresh();
+        }
+    }
+
+    private void Remember(DisplayOutput d)
+    {
+        var st = new VirtualState(d.DeviceName, d.X, d.Y, d.Width, d.Height, d.RefreshHz);
+        if (st == _lastVirtual) return;
+        _lastVirtual = st;
+        if (_statePath == null) return;
+        try
+        {
+            File.WriteAllText(_statePath, JsonSerializer.Serialize(st));
+        }
+        catch (Exception ex)
+        {
+            _log.LogDebug("Could not save virtual display state: {Message}", ex.Message);
+        }
+    }
+
+    private VirtualState? LoadState()
+    {
+        try
+        {
+            return _statePath != null && File.Exists(_statePath) ? JsonSerializer.Deserialize<VirtualState>(File.ReadAllText(_statePath)) : null;
+        }
+        catch
+        {
+            return null;
+        }
     }
 
     public bool Available => _provider != null;
@@ -66,6 +198,7 @@ public sealed class DisplayManager
         if (_provider == null) return new CaptureTarget(0, _options.OutputIndex);
         lock (_lock)
         {
+            EnsureVirtualAttachedLocked();
             var displays = Refresh();
             var choice = DisplaySelector.Choose(_options.Display, displays);
             LastChoice = choice;
@@ -99,6 +232,7 @@ public sealed class DisplayManager
 
         lock (_lock)
         {
+            EnsureVirtualAttachedLocked();
             var displays = Refresh();
             var choice = DisplaySelector.Choose(_options.Display, displays);
             LastChoice = choice;
@@ -177,5 +311,7 @@ public sealed class DisplayManager
         ipadResolution = ClientResolution is { } r ? $"{r.Width}x{r.Height}" : null,
         resolutionWarning = ResolutionWarning,
         displays = LastDisplays.Select(d => d.Describe()),
+        manageVirtualDisplay = _options.ManageVirtualDisplay,
+        virtualAttached = VirtualAttached,
     };
 }

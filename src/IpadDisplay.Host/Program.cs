@@ -84,7 +84,9 @@ internal static class Program
 
         FfmpegProcess.ProcessStarted = ChildProcessJob.Add;
 
-        using (var tray = new TrayContext(runtime))
+        StartupRegistration.Apply(options.StartWithWindows, dataDir, runtime.Log);
+
+        using (var tray = new TrayContext(runtime, quietStart: args.Contains("--autostart"), dataDirArg: dataDir))
         {
             Application.Run(tray); // TrayContext starts the runtime from inside the message loop
         }

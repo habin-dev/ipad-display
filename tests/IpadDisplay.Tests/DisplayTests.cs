@@ -12,6 +12,30 @@ internal sealed class FakeDisplays : IDisplayProvider
     public Dictionary<string, List<DisplayMode>> Modes { get; } = new();
     public List<(string Device, DisplayMode Mode)> SetCalls { get; } = new();
     public bool FailSet { get; set; }
+    public Dictionary<string, DisplayOutput> Detached { get; } = new();
+    public List<string> AttachLog { get; } = new();
+
+    public IReadOnlyList<string> GetDetachedVirtualDevices() => Detached.Keys.ToList();
+
+    public bool TryAttach(string deviceName, DisplayMode mode, int x, int y, out string error)
+    {
+        error = "";
+        if (!Detached.Remove(deviceName, out var d)) { error = "not detached"; return false; }
+        Displays.Add(d with { Width = mode.Width, Height = mode.Height, RefreshHz = mode.RefreshHz, X = x, Y = y });
+        AttachLog.Add($"attach {deviceName} {mode} at {x},{y}");
+        return true;
+    }
+
+    public bool TryDetach(string deviceName, out string error)
+    {
+        error = "";
+        var i = Displays.FindIndex(d => d.DeviceName == deviceName);
+        if (i < 0) { error = "not attached"; return false; }
+        Detached[deviceName] = Displays[i];
+        Displays.RemoveAt(i);
+        AttachLog.Add($"detach {deviceName}");
+        return true;
+    }
 
     public IReadOnlyList<DisplayOutput> GetDisplays() => Displays.ToList();
     public IReadOnlyList<DisplayMode> GetModes(string deviceName) => Modes.TryGetValue(deviceName, out var m) ? m : new List<DisplayMode>();
@@ -180,5 +204,80 @@ public class DisplayTests
         var o = new HostOptions { Display = "", OutputIndex = 2 }.Normalize();
         Assert.Equal("index:2", o.Display);
         Assert.Equal("auto", new HostOptions().Normalize().Display);
+    }
+}
+
+public class VirtualDisplayPowerTests
+{
+    private static DisplayOutput Primary() =>
+        new(@"\\.\DISPLAY1", 0, 0, "GPU", "NVIDIA GeForce RTX 4060", "Generic PnP Monitor", 1920, 1080, 180, 0, 0, true);
+
+    private static DisplayOutput Vdd() =>
+        new(@"\\.\DISPLAY5", 0, 2, "GPU", "Virtual Display Driver", "Generic PnP Monitor", 800, 600, 30, 0, 0, false);
+
+    private static JsonElement Screen() =>
+        JsonDocument.Parse("{\"w\":2064,\"h\":2752,\"vw\":2752,\"vh\":2000,\"cw\":2752,\"ch\":1936}").RootElement.Clone();
+
+    private static FakeDisplays DetachedVdd()
+    {
+        var fake = new FakeDisplays();
+        fake.Displays.Add(Primary());
+        fake.Detached[@"\\.\DISPLAY5"] = Vdd();
+        fake.Modes[@"\\.\DISPLAY5"] = new() { new(2752, 1936, 60), new(2752, 1936, 120), new(2064, 2624, 60), new(800, 600, 30) };
+        return fake;
+    }
+
+    [Fact]
+    public void AttachesOnlyWhileWantedInIpadResolutionAndDetachesOnRequest()
+    {
+        var fake = DetachedVdd();
+        bool wanted = false;
+        var dm = new DisplayManager(new HostOptions().Normalize(), fake, NullLogger.Instance, () => wanted);
+
+        dm.ResolveTarget();                       // no iPad: stays detached, mirrors the primary
+        Assert.Empty(fake.AttachLog);
+        Assert.Equal(@"\\.\DISPLAY1", dm.LastChoice!.Display!.DeviceName);
+
+        wanted = true;                            // iPad connects and says hello
+        dm.OnClientScreen(Screen());
+        Assert.Equal(@"attach \\.\DISPLAY5 2752x1936@60Hz at -2752,0", fake.AttachLog.Single()); // left of the primary
+        Assert.Equal(new CaptureTarget(0, 2), dm.ResolveTarget());
+        Assert.True(dm.VirtualAttached);
+
+        dm.DetachVirtual("test");
+        Assert.Equal(@"detach \\.\DISPLAY5", fake.AttachLog[^1]);
+        Assert.False(dm.VirtualAttached);
+        Assert.Single(fake.Displays);             // the real monitor is untouched
+    }
+
+    [Fact]
+    public void RemembersWhereTheUserPutItAcrossRestarts()
+    {
+        var state = Path.Combine(Directory.CreateTempSubdirectory().FullName, "virtual-display.json");
+        var fake = DetachedVdd();
+        var dm = new DisplayManager(new HostOptions().Normalize(), fake, NullLogger.Instance, () => true, state);
+        dm.OnClientScreen(Screen());
+        // The user drags the iPad display to sit left and a bit above the main monitor.
+        var i = fake.Displays.FindIndex(d => d.DeviceName == @"\\.\DISPLAY5");
+        fake.Displays[i] = fake.Displays[i] with { X = -2752, Y = -383 };
+        dm.DetachVirtual("iPad gone");
+
+        var dm2 = new DisplayManager(new HostOptions().Normalize(), fake, NullLogger.Instance, () => true, state); // host restarted
+        dm2.ResolveTarget();
+        Assert.Equal(@"attach \\.\DISPLAY5 2752x1936@60Hz at -2752,-383", fake.AttachLog[^1]);
+    }
+
+    [Fact]
+    public void LeavesThingsAloneWhenNotManagedOrMirroringOnPurpose()
+    {
+        var fake = DetachedVdd();
+        new DisplayManager(new HostOptions { ManageVirtualDisplay = false }.Normalize(), fake, NullLogger.Instance, () => true).OnClientScreen(Screen());
+        new DisplayManager(new HostOptions { Display = "primary" }.Normalize(), fake, NullLogger.Instance, () => true).OnClientScreen(Screen());
+        Assert.Empty(fake.AttachLog);
+
+        fake.Detached.Clear();
+        fake.Displays.Add(Vdd());
+        new DisplayManager(new HostOptions { ManageVirtualDisplay = false }.Normalize(), fake, NullLogger.Instance).DetachVirtual("x");
+        Assert.Equal(2, fake.Displays.Count);
     }
 }

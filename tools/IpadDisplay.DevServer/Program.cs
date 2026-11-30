@@ -14,6 +14,10 @@ if (Arg("--http") is { } http) options.HttpPort = int.Parse(http);
 if (Arg("--https") is { } https) options.HttpsPort = int.Parse(https);
 if (Arg("--codec") is { } codec) options.Codec = codec;
 if (Arg("--idle") is { } idle) options.IdleStopSeconds = int.Parse(idle);
+// Virtual display auto attach/detach only when asked for (keeps the other dev/e2e scenarios deterministic).
+options.ManageVirtualDisplay = Arg("--virtual-off") != null;
+if (Arg("--virtual-off") is { } off) options.VirtualDisplayOffDelaySeconds = int.Parse(off);
+options.StartWithWindows = false;
 options.Normalize();
 
 var source = new TestPatternSource(Arg("--size") ?? "1280x720", int.Parse(Arg("--fps") ?? "30"), Arg("--pattern") ?? "moving", Arg("--lock-file"));
@@ -59,7 +63,35 @@ sealed class FakeDisplayProvider : IDisplayProvider
         new(@"\\.\DISPLAY2", 0, 1, "Fake GPU", "Virtual Display Driver", "VDD by MTT", 1920, 1080, 60, 1920, 0, false),
     };
 
+    private readonly Dictionary<string, DisplayOutput> _detached = new();
+
     public IReadOnlyList<DisplayOutput> GetDisplays() { lock (_lock) return _displays.ToList(); }
+
+    public IReadOnlyList<string> GetDetachedVirtualDevices() { lock (_lock) return _detached.Keys.ToList(); }
+
+    public bool TryAttach(string deviceName, DisplayMode mode, int x, int y, out string error)
+    {
+        lock (_lock)
+        {
+            error = "";
+            if (!_detached.Remove(deviceName, out var d)) { error = "not detached"; return false; }
+            _displays.Add(d with { Width = mode.Width, Height = mode.Height, RefreshHz = mode.RefreshHz, X = x, Y = y });
+            return true;
+        }
+    }
+
+    public bool TryDetach(string deviceName, out string error)
+    {
+        lock (_lock)
+        {
+            error = "";
+            var i = _displays.FindIndex(d => d.DeviceName == deviceName);
+            if (i < 0) { error = "not attached"; return false; }
+            _detached[deviceName] = _displays[i];
+            _displays.RemoveAt(i);
+            return true;
+        }
+    }
 
     public IReadOnlyList<DisplayMode> GetModes(string deviceName) => deviceName.EndsWith("2")
         ? new[] { new DisplayMode(1920, 1080, 60), new DisplayMode(2048, 1536, 60), new DisplayMode(1536, 2048, 60), new DisplayMode(2752, 2064, 60), new DisplayMode(2064, 2752, 60) }
