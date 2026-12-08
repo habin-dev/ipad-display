@@ -38,6 +38,8 @@ internal sealed class TrayContext : ApplicationContext
         _statusItem = new ToolStripMenuItem("시작 중…") { Enabled = false };
         menu.Items.Add(_statusItem);
         menu.Items.Add(new ToolStripSeparator());
+        var settingsItem = new ToolStripMenuItem("설정…", null, (_, _) => ShowSettings()) { Font = new Font(menu.Font, FontStyle.Bold) };
+        menu.Items.Add(settingsItem);
         _urlsMenu = new ToolStripMenuItem("iPad 접속 주소 (클릭하면 복사)");
         menu.Items.Add(_urlsMenu);
         _displayMenu = new ToolStripMenuItem("캡처할 모니터");
@@ -50,29 +52,13 @@ internal sealed class TrayContext : ApplicationContext
             SaveOptions();
         };
         menu.Items.Add(_inputItem);
-        var penItem = new ToolStripMenuItem("애플 펜슬을 펜으로 (필압·기울기)") { CheckOnClick = true, Checked = rt.Options.PenMode == "pen" };
-        penItem.Click += (_, _) =>
-        {
-            rt.Options.PenMode = penItem.Checked ? "pen" : "mouse";
-            _log.LogInformation("PenMode set to {Value} from tray", rt.Options.PenMode);
-            SaveOptions();
-        };
-        menu.Items.Add(penItem);
-        var autoStart = new ToolStripMenuItem("Windows 시작 시 자동 실행") { CheckOnClick = true, Checked = rt.Options.StartWithWindows };
-        autoStart.Click += (_, _) =>
-        {
-            rt.Options.StartWithWindows = autoStart.Checked;
-            StartupRegistration.Apply(rt.Options.StartWithWindows, _dataDirArg, _log);
-            SaveOptions();
-        };
-        menu.Items.Add(autoStart);
         menu.Items.Add("이 PC에서 설정 페이지 열기", null, (_, _) => OpenUrl($"http://localhost:{rt.Options.HttpPort}/setup"));
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("캡처 다시 시작", null, (_, _) => rt.Supervisor.RequestRestart("tray menu", reprobeEncoders: true));
         menu.Items.Add("상태 보기 (JSON)", null, (_, _) => OpenUrl($"http://localhost:{rt.Options.HttpPort}/api/status"));
         menu.Items.Add("로그 폴더 열기", null, (_, _) => OpenPath(rt.Paths.LogDir));
         menu.Items.Add("진단 정보 저장 (바탕화면에 zip)", null, (_, _) => SaveDiagnostics());
-        menu.Items.Add("설정 파일 열기 (변경 후 재실행)", null, (_, _) => OpenPath(rt.Paths.ConfigFile));
+        menu.Items.Add("설정 파일 직접 열기 (고급, 변경 후 재실행)", null, (_, _) => OpenPath(rt.Paths.ConfigFile));
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("종료", null, (_, _) => ExitThread());
         menu.Opening += (_, _) => RefreshMenu();
@@ -84,7 +70,7 @@ internal sealed class TrayContext : ApplicationContext
             ContextMenuStrip = menu,
             Visible = true,
         };
-        _icon.DoubleClick += (_, _) => OpenUrl($"http://localhost:{rt.Options.HttpPort}/setup");
+        _icon.DoubleClick += (_, _) => ShowSettings();
 
         _timer = new System.Windows.Forms.Timer { Interval = 1000 };
         _timer.Tick += (_, _) => RefreshIcon();
@@ -157,8 +143,50 @@ internal sealed class TrayContext : ApplicationContext
         _icon.Text = tip.Length > 63 ? tip[..63] : tip;
     }
 
+    private SettingsForm? _settings;
+
+    /// <summary>Opens (or brings to front) the settings window.</summary>
+    private void ShowSettings()
+    {
+        if (_settings is { IsDisposed: false })
+        {
+            _settings.Activate();
+            return;
+        }
+        _settings = new SettingsForm(_rt.Options, () => _rt.Displays.Refresh(), StatusLine, OnSettingsApplied);
+        _settings.FormClosed += (_, _) => _settings = null;
+        _settings.Show();
+        _settings.Activate();
+    }
+
+    private void OnSettingsApplied(SettingsApplied a)
+    {
+        _log.LogInformation("Settings applied: {Json}", _rt.Options.ToJson().Replace("\r", "").Replace("\n", " ").Replace("  ", ""));
+        SaveOptions();
+        if (a.StartupChanged) StartupRegistration.Apply(_rt.Options.StartWithWindows, _dataDirArg, _log);
+        if (a.FrameRateChanged) Task.Run(() => _rt.Displays.Refit()); // e.g. switch the virtual display to 120 Hz
+        if (a.CaptureChanged) _rt.Supervisor.RequestRestart("settings changed");
+        _inputItem.Checked = _rt.Options.AllowInput;
+    }
+
+    /// <summary>One-line state for the settings window.</summary>
+    private string StatusLine()
+    {
+        var s = _rt.Supervisor;
+        var (fps, bps) = _rt.Hub.Rates();
+        var o = _rt.Options;
+        var line = s.State == PipelineState.Streaming
+            ? $"현재: {s.CurrentProfile?.Id} · {fps:0} fps · {bps / 1e6:0.0} Mbit/s · iPad {_rt.Hub.ClientCount}대"
+            : $"현재: {(s.State == PipelineState.Idle ? "대기 중 (iPad 앱을 열면 켜집니다)" : s.State.ToString())}";
+        line += $"\n화질 {o.EffectiveQuality} · 상한 {o.EffectiveBitrateMbps} Mbit/s · {o.FrameRate} fps";
+        if (_rt.RefreshWarning() is { } rw) line += "\n⚠ " + rw;
+        if (_rt.Displays.ResolutionWarning is { } dw) line += "\n⚠ " + dw;
+        return line;
+    }
+
     private void RefreshMenu()
     {
+        _inputItem.Checked = _rt.Options.AllowInput;
         var s = _rt.Supervisor;
         var (fps, bps) = _rt.Hub.Rates();
         var line = _rt.FfmpegProblem ?? s.State switch
@@ -169,6 +197,7 @@ internal sealed class TrayContext : ApplicationContext
         };
         if (s.LastError != null && s.State != PipelineState.Streaming) line += $"  (최근 오류: {Truncate(s.LastError, 80)})";
         if (_rt.Displays.ResolutionWarning is { } warn) line += $"  ⚠ {Truncate(warn, 90)}";
+        if (_rt.RefreshWarning() is { } rwarn) line += $"  ⚠ {Truncate(rwarn, 60)}";
         if (_rt.Options.ManageVirtualDisplay && _rt.Displays.VirtualAttached is { } va) line += va ? "  · 가상 모니터 켜짐" : "  · 가상 모니터 꺼짐";
         _statusItem.Text = line;
         RefreshDisplayMenu();

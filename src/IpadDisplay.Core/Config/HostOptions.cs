@@ -66,11 +66,31 @@ public sealed class HostOptions
     /// <summary>Capture frame rate cap.</summary>
     public int FrameRate { get; set; } = 60;
 
-    /// <summary>Bitrate cap in Mbit/s (quality mode is constant-quality with this as the ceiling).</summary>
+    /// <summary>
+    /// P4: "sharp" (text first, wired/strong Wi-Fi), "balanced" (default), "saver" (weak Wi-Fi) or "custom"
+    /// (use <see cref="Quality"/> and <see cref="BitrateMbps"/> as written).
+    /// </summary>
+    public string QualityPreset { get; set; } = "balanced";
+
+    /// <summary>Bitrate cap in Mbit/s (quality mode is constant-quality with this as the ceiling). Used with QualityPreset "custom".</summary>
     public int BitrateMbps { get; set; } = 30;
 
-    /// <summary>Constant-quality target (lower = sharper, bigger). Mapped to cq/crf/qp of the chosen encoder.</summary>
+    /// <summary>Constant-quality target (lower = sharper, bigger). Mapped to cq/crf/qp of the chosen encoder. Used with QualityPreset "custom".</summary>
     public int Quality { get; set; } = 20;
+
+    /// <summary>The presets: (constant-quality target, bitrate cap in Mbit/s).</summary>
+    public static readonly IReadOnlyDictionary<string, (int Quality, int BitrateMbps)> Presets = new Dictionary<string, (int, int)>
+    {
+        ["sharp"] = (17, 60),
+        ["balanced"] = (20, 30),
+        ["saver"] = (25, 12),
+    };
+
+    /// <summary>Quality actually used (preset or custom).</summary>
+    public int EffectiveQuality => Presets.TryGetValue(QualityPreset, out var p) ? p.Quality : Quality;
+
+    /// <summary>Bitrate cap actually used (preset or custom).</summary>
+    public int EffectiveBitrateMbps => Presets.TryGetValue(QualityPreset, out var p) ? p.BitrateMbps : BitrateMbps;
 
     /// <summary>Keyframe interval in seconds.</summary>
     public double GopSeconds { get; set; } = 1.0;
@@ -147,6 +167,8 @@ public sealed class HostOptions
     public HostOptions Normalize()
     {
         Codec = (Codec ?? "auto").Trim().ToLowerInvariant();
+        QualityPreset = (QualityPreset ?? "balanced").Trim().ToLowerInvariant();
+        if (QualityPreset != "custom" && !Presets.ContainsKey(QualityPreset)) QualityPreset = "balanced";
         if (Codec is not ("auto" or "hevc" or "h264")) Codec = "auto";
         Encoder = string.IsNullOrWhiteSpace(Encoder) ? "auto" : Encoder.Trim();
         FrameRate = Math.Clamp(FrameRate, 1, 240);

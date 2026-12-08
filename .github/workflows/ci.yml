@@ -55,6 +55,18 @@ jobs:
           $p = Start-Process -FilePath dist\IpadDisplay.exe -ArgumentList '--self-test-input','--out','input.txt' -Wait -PassThru
           Get-Content input.txt
           if ($p.ExitCode -ne 0) { throw "--self-test-input exit code $($p.ExitCode)" }
+      - name: Render the settings window (layout check)
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          $p = Start-Process -FilePath dist\IpadDisplay.exe -ArgumentList '--screenshot-settings','settings.png' -Wait -PassThru
+          if ($p.ExitCode -ne 0 -or -not (Test-Path settings.png)) { throw "--screenshot-settings failed ($($p.ExitCode))" }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: settings-screenshot
+          path: settings.png
+          if-no-files-found: ignore
       - uses: actions/upload-artifact@v4
         with:
           name: IpadDisplay-win-x64

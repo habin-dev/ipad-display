@@ -62,8 +62,8 @@ public static class EncoderTuning
     /// </summary>
     public static IReadOnlyList<string> DefaultArgs(EncoderProfile p, HostOptions o)
     {
-        var rate = $"{o.BitrateMbps}M";
-        var q = o.Quality.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        var rate = $"{o.EffectiveBitrateMbps}M";
+        var q = o.EffectiveQuality.ToString(System.Globalization.CultureInfo.InvariantCulture);
         var hevc = p.Codec == VideoCodec.Hevc;
         return p.EncoderName switch
         {

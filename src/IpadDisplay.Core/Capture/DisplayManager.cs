@@ -228,8 +228,16 @@ public sealed class DisplayManager
         var desired = DisplaySelector.DesiredResolution(Get("w"), Get("h"), Get("vw"), Get("vh"), Get("cw"), Get("ch"));
         if (desired == null) return;
         ClientResolution = desired;
-        if (_provider == null) return;
+        Refit();
+    }
 
+    /// <summary>
+    /// Re-applies resolution fitting for the last known iPad size, e.g. after the frame rate setting changed
+    /// (60 -> 120 Hz needs a different mode of the virtual display).
+    /// </summary>
+    public void Refit()
+    {
+        if (_provider == null || ClientResolution is not { } desired) return;
         lock (_lock)
         {
             EnsureVirtualAttachedLocked();
@@ -238,12 +246,7 @@ public sealed class DisplayManager
             LastChoice = choice;
             var d = choice.Display;
             if (d == null) return;
-            var (w, h) = desired.Value;
-            if (d.Width == w && d.Height == h)
-            {
-                UpdateWarning(d);
-                return;
-            }
+            var (w, h) = desired;
             if (!d.IsVirtual || !_options.AutoResolution)
             {
                 UpdateWarning(d);
@@ -251,6 +254,16 @@ public sealed class DisplayManager
             }
             var modes = _provider.GetModes(d.DeviceName);
             var mode = DisplaySelector.PickMode(modes, w, h, _options.FrameRate);
+            if (mode is { } m && m.Width == d.Width && m.Height == d.Height && m.RefreshHz == d.RefreshHz)
+            {
+                UpdateWarning(d); // already in the best mode (size and refresh rate)
+                return;
+            }
+            if (mode == null && d.Width == w && d.Height == h)
+            {
+                UpdateWarning(d); // right size; the driver just has no better refresh rate
+                return;
+            }
             if (mode == null)
             {
                 ResolutionWarning = $"가상 디스플레이({d.ShortName})에 {w}x{h} 모드가 없습니다. vdd_settings.xml에 해상도를 추가하세요.";
