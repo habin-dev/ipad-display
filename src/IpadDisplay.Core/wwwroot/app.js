@@ -469,7 +469,7 @@
       w: Math.round(screen.width * dpr), h: Math.round(screen.height * dpr), dpr,
       vw: Math.round(innerWidth * dpr), vh: Math.round(innerHeight * dpr),
       cw: Math.round(canvas.clientWidth * dpr), ch: Math.round(canvas.clientHeight * dpr),
-      standalone: !!navigator.standalone, fullscreen: isFullscreen(),
+      standalone: !!navigator.standalone, fullscreen: isFullscreen(), displayHz: state.displayHz || 0,
     };
   }
   const screenKey = info => `${info.cw}x${info.ch}/${info.vw >= info.vh ? 'L' : 'P'}${info.w}x${info.h}`;
@@ -533,6 +533,26 @@
     }
   }
 
+  // P4 120 Hz experiment: how fast does the browser actually refresh the page? (iPad Safari caps
+  // requestAnimationFrame at 60 Hz unless its 60 fps preference is turned off.) Median of ~90 frame intervals.
+  function measureRefresh() {
+    const times = [];
+    const step = t => {
+      times.push(t);
+      if (times.length < 90) { requestAnimationFrame(step); return; }
+      const d = times.slice(1).map((v, i) => v - times[i]).sort((a, b) => a - b);
+      const median = d[Math.floor(d.length / 2)];
+      const hz = median > 0 ? Math.round(1000 / median) : 0;
+      if (hz && hz !== state.displayHz) {
+        state.displayHz = hz;
+        log('info', `display refresh ~${hz} Hz (median frame interval ${median.toFixed(2)} ms)`);
+        state.lastScreenKey = ''; // force a screen report so the host learns it
+        reportScreen();
+      }
+    };
+    requestAnimationFrame(step);
+  }
+
   // Closing the app / switching away = "monitor off": disconnect right away so the host starts its
   // grace timer (then detaches the virtual display). Coming back reconnects immediately.
   function goDormant() {
@@ -551,6 +571,7 @@
     if (document.visibilityState === 'hidden') { goDormant(); return; }
     if (document.visibilityState !== 'visible') return;
     log('info', 'became visible');
+    measureRefresh();
     keepAwake();
     const ws = state.ws;
     if (!ws || ws.readyState > WebSocket.OPEN) {
@@ -814,7 +835,7 @@
         `codec   ${c ? c.codec : '-'}  (${c ? c.encoder : '-'})  gen ${state.gen}`,
         `frame   ${f ? `${f.displayWidth}x${f.displayHeight}` : '-'}  canvas ${canvas.width}x${canvas.height}`,
         `rx      ${state.rates.rxFps.toFixed(1)} fps  ${state.rates.mbps.toFixed(1)} Mbit/s`,
-        `draw    ${state.rates.drawFps.toFixed(1)} fps   rtt ${state.rtt.toFixed(1)} ms`,
+        `draw    ${state.rates.drawFps.toFixed(1)} fps   rtt ${state.rtt.toFixed(1)} ms   display ${state.displayHz || '?'} Hz`,
         `timing  ${(() => { const t = perfSummary(state.perf); return `decode ${t.decodeMs}/${t.decodeMaxMs}  wait ${t.rafWaitMs}/${t.rafWaitMaxMs}  draw ${t.drawMs}/${t.drawMaxMs} ms (avg/max)`; })()}`,
         `decoder ${state.decoder ? state.decoder.state : 'none'} q=${state.decoder ? state.decoder.decodeQueueSize : 0} errors ${state.decoderErrors}`,
         `dropped ${state.stats.dropped}  coalesced ${state.stats.coalesced}  resyncs ${state.stats.resyncs}  reconnects ${state.stats.reconnects}`,
@@ -867,6 +888,7 @@
     sizeCanvas();
     keepAwake();
     connect('start');
+    measureRefresh();
   }
   start();
 })();

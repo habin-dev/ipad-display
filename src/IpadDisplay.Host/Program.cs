@@ -35,6 +35,7 @@ internal static class Program
         }
         if (args.Contains("--list-displays")) return ListDisplays(args);
         if (args.Contains("--self-test-input")) return SelfTestInput(args);
+        if (Array.IndexOf(args, "--screenshot-settings") is var si and >= 0 && si + 1 < args.Length) return ScreenshotSettings(args[si + 1]);
         if (console && !Native.AttachConsole(-1)) Native.AllocConsole();
         if (console)
         {
@@ -130,6 +131,26 @@ internal static class Program
             Console.Write(sb.ToString());
         }
         return code;
+    }
+
+    /// <summary>Renders the settings window to a PNG (used by CI to check the layout on a real Windows).</summary>
+    private static int ScreenshotSettings(string path)
+    {
+        ApplicationConfiguration.Initialize();
+        IReadOnlyList<DisplayOutput> Displays()
+        {
+            try { return new WindowsDisplayProvider().GetDisplays(); } catch { return Array.Empty<DisplayOutput>(); }
+        }
+        using var form = new SettingsForm(new HostOptions().Normalize(), Displays,
+            () => "현재: hevc_nvenc · 60 fps · 12.3 Mbit/s · iPad 1대\n화질 20 · 상한 30 Mbit/s · 60 fps", _ => { });
+        form.StartPosition = FormStartPosition.Manual;
+        form.Location = new System.Drawing.Point(0, 0);
+        form.Show();
+        for (int i = 0; i < 10; i++) { Application.DoEvents(); Thread.Sleep(30); }
+        using var bmp = new System.Drawing.Bitmap(form.Width, form.Height);
+        form.DrawToBitmap(bmp, new System.Drawing.Rectangle(0, 0, form.Width, form.Height));
+        bmp.Save(path, System.Drawing.Imaging.ImageFormat.Png);
+        return 0;
     }
 
     /// <summary>Diagnostic: monitors as ddagrab sees them, their modes, and what "auto" would capture.</summary>

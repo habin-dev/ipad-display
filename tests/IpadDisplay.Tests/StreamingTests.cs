@@ -149,10 +149,13 @@ public class StreamingTests
         hub.PublishFrame(false, new byte[10]);      // congestion -> waiting for key
         Assert.True(s.WaitingForKey);
         sink.Release();
+        // How many of the pre-congestion frames got through depends on timing; only count the replay.
+        await Task.Delay(100);
+        var before = sink.Videos().Count;
 
         // No new frames at all; after ~700 ms the session asks the hub, which replays key + 3 deltas.
         await Until(() => !s.WaitingForKey, 3000);
-        await Until(() => sink.Videos().Count >= 6, 3000);
+        await Until(() => sink.Videos().Count >= before + 4, 3000);
         var v = sink.Videos();
         var tail = v.Skip(v.Count - 4).Select(x => x.Flags & 1).ToArray();
         Assert.Equal(new[] { 1, 0, 0, 0 }, tail);

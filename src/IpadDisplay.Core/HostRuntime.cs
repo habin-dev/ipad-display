@@ -208,6 +208,25 @@ public sealed class HostRuntime : IAsyncDisposable
     public IReadOnlyList<string> SetupUrls() =>
         NetworkInfo.LocalIPv4().Select(a => $"http://{a.Address}:{Options.HttpPort}/setup").ToList();
 
+    /// <summary>
+    /// 120 Hz experiment: the iPad reports how fast its browser refreshes the page. If that is well below the
+    /// capture frame rate, frames are encoded and sent but never shown.
+    /// </summary>
+    public string? RefreshWarning()
+    {
+        if (Options.FrameRate < 90) return null;
+        foreach (var c in Hub.Clients)
+        {
+            if (c.Caps.Screen is { ValueKind: System.Text.Json.JsonValueKind.Object } s
+                && s.TryGetProperty("displayHz", out var v) && v.TryGetInt32(out var hz) && hz > 0 && hz < Options.FrameRate * 0.8)
+            {
+                return $"iPad가 {hz}Hz로 그리고 있어 {Options.FrameRate}fps를 다 보여 주지 못합니다. " +
+                       "iPad 설정 › 앱 › Safari › 고급 › Feature Flags에서 'Prefer Page Rendering Updates near 60fps'를 끄면 120Hz로 그릴 수 있습니다.";
+            }
+        }
+        return null;
+    }
+
     public object GetStatus()
     {
         var (fps, bps) = Hub.Rates();
@@ -241,6 +260,8 @@ public sealed class HostRuntime : IAsyncDisposable
                 mbps = Math.Round(bps / 1e6, 2),
             },
             display = Displays.Status(),
+            quality = new { preset = Options.QualityPreset, quality = Options.EffectiveQuality, bitrateMbps = Options.EffectiveBitrateMbps, frameRate = Options.FrameRate },
+            refreshWarning = RefreshWarning(),
             input = new { allowed = Options.AllowInput, available = Input.Available, events = Input.EventCount, pen = Pen.Mode, penSamples = Pen.SampleCount },
             encoderProbes = Selector.Results.Select(r => new { id = r.ProfileId, ok = r.Ok, message = r.Message, at = r.At, ms = (int)r.Took.TotalMilliseconds }),
             clients = Hub.Clients.Select(c => new

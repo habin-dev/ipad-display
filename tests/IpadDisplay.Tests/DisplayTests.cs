@@ -281,3 +281,43 @@ public class VirtualDisplayPowerTests
         Assert.Equal(2, fake.Displays.Count);
     }
 }
+
+public class P4Tests
+{
+    [Fact]
+    public void QualityPresetsDriveEncoderArgs()
+    {
+        var o = new HostOptions().Normalize();
+        Assert.Equal(("balanced", 20, 30), (o.QualityPreset, o.EffectiveQuality, o.EffectiveBitrateMbps)); // same as before presets
+        o.QualityPreset = "sharp";
+        Assert.Equal((17, 60), (o.EffectiveQuality, o.EffectiveBitrateMbps));
+        o.QualityPreset = "custom"; o.Quality = 23; o.BitrateMbps = 44;
+        Assert.Equal((23, 44), (o.EffectiveQuality, o.EffectiveBitrateMbps));
+        Assert.Equal("balanced", new HostOptions { QualityPreset = "ULTRA" }.Normalize().QualityPreset);
+
+        var src = new DdaGrabSource();
+        var p = src.Candidates(VideoCodec.H264)[0]; // h264_nvenc
+        var args = FfmpegCommand.Build(src, p, new HostOptions { QualityPreset = "saver" }.Normalize(), false);
+        Assert.Equal("25", args[args.IndexOf("-cq") + 1]);
+        Assert.Equal("12M", args[args.IndexOf("-maxrate") + 1]);
+    }
+
+    [Fact]
+    public void FrameRateChangeRefitsVirtualDisplayTo120Hz()
+    {
+        var fake = new FakeDisplays();
+        fake.Displays.Add(new DisplayOutput(@"\\.\DISPLAY5", 0, 2, "GPU", "Virtual Display Driver", "Generic PnP Monitor", 2752, 1936, 60, -2752, 0, false));
+        fake.Modes[@"\\.\DISPLAY5"] = new() { new(2752, 1936, 60), new(2752, 1936, 120), new(2752, 1936, 144) };
+        var o = new HostOptions().Normalize();
+        var dm = new DisplayManager(o, fake, NullLogger.Instance);
+        dm.OnClientScreen(JsonDocument.Parse("{\"w\":2064,\"h\":2752,\"vw\":2752,\"vh\":2000,\"cw\":2752,\"ch\":1936}").RootElement.Clone());
+        Assert.Empty(fake.SetCalls); // already 2752x1936@60 for 60 fps
+
+        o.FrameRate = 120;
+        dm.Refit();
+        Assert.Equal(new DisplayMode(2752, 1936, 120), fake.SetCalls.Single().Mode);
+
+        dm.Refit();
+        Assert.Single(fake.SetCalls); // stable once it matches
+    }
+}

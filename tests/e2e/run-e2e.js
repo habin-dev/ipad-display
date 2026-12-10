@@ -362,6 +362,7 @@ async function main() {
     if (!/\[Client [^\]]+\] .*client [0-9a-f]+ start; caps/.test(logs)) throw new Error('no client start line in host log');
     if (!/\[Client c\d+\] .*config gen=/.test(logs)) throw new Error('no client config line (WebSocket log path) in host log');
     if (!/\[Client c\d+\] stats .*"drawMs":/.test(logs)) throw new Error('client stats in host log lack render timing');
+    if (!/display refresh ~\d+ Hz/.test(logs)) throw new Error('client did not report its display refresh rate');
   });
 
   await browser.close();

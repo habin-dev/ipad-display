@@ -14,7 +14,19 @@ jobs:
         with:
           dotnet-version: '8.0.x'
       - name: Install ffmpeg
-        run: sudo apt-get update && sudo apt-get install -y ffmpeg
+        timeout-minutes: 10
+        run: |
+          # Static build from GitHub first (apt mirrors on the runners can stall for many minutes).
+          URL=https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-linux64-gpl.tar.xz
+          if curl -fsSL --retry 3 --max-time 180 "$URL" -o /tmp/ffmpeg.tar.xz; then
+            mkdir -p /tmp/ffmpeg && tar -xJf /tmp/ffmpeg.tar.xz -C /tmp/ffmpeg --strip-components=1
+            sudo install -m 755 /tmp/ffmpeg/bin/ffmpeg /tmp/ffmpeg/bin/ffprobe /usr/local/bin/
+          else
+            echo "static download failed, falling back to apt"
+            sudo timeout 240 apt-get -o Acquire::Retries=3 update
+            sudo timeout 300 apt-get -o Acquire::Retries=3 install -y --no-install-recommends ffmpeg
+          fi
+          ffmpeg -hide_banner -version | head -n 1
       - name: Build (all projects, including the Windows host via EnableWindowsTargeting)
         run: dotnet build IpadDisplay.sln -c Debug
       - name: Unit tests
@@ -30,11 +42,23 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: e2e-logs
+          retention-days: 7
           path: /tmp/ipad-display-e2e-*/
           if-no-files-found: ignore
 
+  # Every push that passes CI updates a fixed download location (no zip, no Actions page):
+  #   main            -> release "latest"  https://github.com/<repo>/releases/latest/download/IpadDisplay.exe
+  #   other branches  -> prerelease "dev"  https://github.com/<repo>/releases/download/dev/IpadDisplay.exe
+  # The exe goes straight from this job to the release: no Actions artifact, so the Actions storage
+  # quota (500 MB on a private repo) can never block the download link.
   windows-publish:
+    needs: linux-tests
     runs-on: windows-latest
+    permissions:
+      contents: write
+    concurrency:
+      group: release-${{ github.ref_name }}
+      cancel-in-progress: false
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
@@ -55,32 +79,15 @@ jobs:
           $p = Start-Process -FilePath dist\IpadDisplay.exe -ArgumentList '--self-test-input','--out','input.txt' -Wait -PassThru
           Get-Content input.txt
           if ($p.ExitCode -ne 0) { throw "--self-test-input exit code $($p.ExitCode)" }
-      - uses: actions/upload-artifact@v4
-        with:
-          name: IpadDisplay-win-x64
-          path: |
-            dist/IpadDisplay.exe
-            scripts/*.ps1
-          if-no-files-found: error
-
-  # Every push that passes CI updates a fixed download location (no zip, no Actions page):
-  #   main            -> release "latest"  https://github.com/<repo>/releases/latest/download/IpadDisplay.exe
-  #   other branches  -> prerelease "dev"  https://github.com/<repo>/releases/download/dev/IpadDisplay.exe
-  release:
-    needs: [linux-tests, windows-publish]
-    if: github.event_name == 'push'
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: write
-    concurrency:
-      group: release-${{ github.ref_name }}
-      cancel-in-progress: false
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          name: IpadDisplay-win-x64
-          path: artifact
+      - name: Render the settings window (layout check)
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          $p = Start-Process -FilePath dist\IpadDisplay.exe -ArgumentList '--screenshot-settings','settings.png' -Wait -PassThru
+          if ($p.ExitCode -ne 0 -or -not (Test-Path settings.png)) { throw "--screenshot-settings failed ($($p.ExitCode))" }
       - name: Publish to rolling release
+        if: github.event_name == 'push'
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
@@ -95,7 +102,19 @@ jobs:
           FIRST_LINE="$(printf '%s\n' "$COMMIT_MSG" | head -n 1)"
           NOTES="$(printf '빌드: %s\n커밋: %s (%s)\n%s\n\nIpadDisplay.exe 를 받아 기존 파일을 덮어쓰세요 (ffmpeg.exe, 설정은 그대로).\n' \
             "$(date -u '+%Y-%m-%d %H:%M UTC')" "${GITHUB_SHA:0:7}" "$GITHUB_REF_NAME" "$FIRST_LINE")"
-          ls -la artifact/dist artifact/scripts
-          gh release delete "$TAG" --repo "$REPO" --yes --cleanup-tag || true
-          gh release create "$TAG" artifact/dist/IpadDisplay.exe artifact/scripts/*.ps1 \
-            --repo "$REPO" --target "$GITHUB_SHA" --title "$TITLE" --notes "$NOTES" $PRE
+          ls -la dist/IpadDisplay.exe scripts
+          FILES=(dist/IpadDisplay.exe scripts/*.ps1)
+          [ -f settings.png ] && FILES+=(settings.png)
+          # Never delete first: a failed create would leave the download link dead.
+          if gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
+            # Move the tag to this commit, then replace the assets in place.
+            gh api -X PATCH "repos/$REPO/git/refs/tags/$TAG" -f sha="$GITHUB_SHA" -F force=true >/dev/null \
+              || gh api -X POST "repos/$REPO/git/refs" -f ref="refs/tags/$TAG" -f sha="$GITHUB_SHA" >/dev/null \
+              || echo "::warning::could not move tag $TAG (assets are still updated)"
+            gh release upload "$TAG" "${FILES[@]}" --repo "$REPO" --clobber
+            gh release edit "$TAG" --repo "$REPO" --title "$TITLE" --notes "$NOTES" $PRE
+          else
+            gh release create "$TAG" "${FILES[@]}" --repo "$REPO" --target "$GITHUB_REF_NAME" \
+              --title "$TITLE" --notes "$NOTES" $PRE
+          fi
+          gh release view "$TAG" --repo "$REPO" --json assets --jq '.assets[].name'
