@@ -89,6 +89,8 @@ public sealed class HostRuntime : IAsyncDisposable
         Input = new Input.InputRouter(settings.Options, settings.InputInjector, () => Displays.CurrentRect, Loggers.CreateLogger("Input"));
         Pen = new Input.PenRouter(settings.Options, settings.PenInjector, settings.InputInjector, () => Displays.CurrentRect, Loggers.CreateLogger("Pen"));
         Assets = new EmbeddedAssets(overrideDir: settings.WwwOverrideDir);
+        Pairing = new Security.DevicePairing(Path.Combine(settings.Paths.DataDir, "paired-devices.json"), Loggers.CreateLogger("Pairing"),
+            () => Options.RequireApproval);
     }
 
     public static string Version =>
@@ -108,6 +110,7 @@ public sealed class HostRuntime : IAsyncDisposable
     public Input.InputRouter Input { get; }
     public Input.PenRouter Pen { get; }
     public EmbeddedAssets Assets { get; }
+    public Security.DevicePairing Pairing { get; }
     public FfmpegInfo? Ffmpeg { get; private set; }
     public string? FfmpegProblem { get; private set; }
     public DateTime StartedAt { get; } = DateTime.Now;
@@ -129,7 +132,7 @@ public sealed class HostRuntime : IAsyncDisposable
             {
                 try { Displays.OnClientScreen(screen); }
                 catch (Exception ex) { Log.LogWarning(ex, "Resolution fitting failed"); }
-            }), Input, Pen);
+            }), Input, Pen, Pairing);
         _inputWatchdog = new Timer(_ => Input.ReleaseStuck(), null, 5000, 5000);
         if (Displays.Available)
         {
@@ -262,6 +265,7 @@ public sealed class HostRuntime : IAsyncDisposable
             display = Displays.Status(),
             quality = new { preset = Options.QualityPreset, quality = Options.EffectiveQuality, bitrateMbps = Options.EffectiveBitrateMbps, frameRate = Options.FrameRate },
             refreshWarning = RefreshWarning(),
+            pairing = new { required = Options.RequireApproval, devices = Pairing.Devices.Count, pending = Pairing.Pending.Count },
             input = new { allowed = Options.AllowInput, available = Input.Available, events = Input.EventCount, pen = Pen.Mode, penSamples = Pen.SampleCount },
             encoderProbes = Selector.Results.Select(r => new { id = r.ProfileId, ok = r.Ok, message = r.Message, at = r.At, ms = (int)r.Took.TotalMilliseconds }),
             clients = Hub.Clients.Select(c => new

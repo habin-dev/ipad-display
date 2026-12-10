@@ -22,6 +22,7 @@
   const statusEl = document.getElementById('status');
   const statusTitle = document.getElementById('status-title');
   const statusDetail = document.getElementById('status-detail');
+  const statusCode = document.getElementById('status-code');
   const hud = document.getElementById('hud');
 
   // ---------------------------------------------------------------- logging (forwarded to the host log)
@@ -116,9 +117,10 @@
   }
 
   // ---------------------------------------------------------------- status overlay
-  function setStatus(title, detail = '') {
+  function setStatus(title, detail = '', code = '') {
     statusTitle.textContent = title;
     statusDetail.textContent = detail;
+    statusCode.textContent = code;
     statusEl.classList.remove('hidden');
     // Keep the last picture visible while reconnecting; only show a small badge over it.
     statusEl.classList.toggle('badge', state.hasPicture);
@@ -138,6 +140,42 @@
     return caps;
   }
 
+  // ---------------------------------------------------------------- device approval (pairing)
+  // A random secret identifies this iPad to the host. The host stores only its hash; the user allows the iPad
+  // once on the PC (popup with the same six-digit code as shown here) and it is remembered until revoked there.
+  function deviceToken() {
+    let t = null;
+    try { t = localStorage.getItem('deviceToken'); } catch { }
+    if (t && /^[A-Za-z0-9_-]{22,128}$/.test(t)) return t;
+    const b = new Uint8Array(32);
+    crypto.getRandomValues(b);
+    t = btoa(String.fromCharCode(...b)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+    try { localStorage.setItem('deviceToken', t); } catch { log('warn', 'localStorage unavailable: this iPad will be asked again next time'); }
+    return t;
+  }
+
+  const PAIR_DENIED_TEXT = {
+    denied: ['PC에서 연결을 거부했습니다', '다시 요청하려면 화면을 탭하세요.'],
+    timeout: ['PC에서 응답이 없었습니다', 'PC 화면에 뜬 창에서 [허용]을 눌러야 합니다.\n다시 요청하려면 화면을 탭하세요.'],
+    busy: ['지금은 연결을 요청할 수 없습니다', '잠시 후 화면을 탭해서 다시 요청하세요.'],
+    revoked: ['이 iPad의 연결 허용이 해제되었습니다', 'PC의 설정 창에서 해제되었습니다. 다시 요청하려면 화면을 탭하세요.'],
+  };
+
+  function showPairBlocked() {
+    const [title, detail] = PAIR_DENIED_TEXT[state.pairBlocked] || PAIR_DENIED_TEXT.denied;
+    state.hasPicture = false;
+    canvas.style.visibility = 'hidden';
+    setStatus(title, detail);
+  }
+
+  // After a refusal we do not retry on our own (that would pop up the PC dialog again and again): a tap asks again.
+  document.addEventListener('pointerup', () => {
+    if (!state.pairBlocked) return;
+    state.pairBlocked = null;
+    state.reconnectDelay = 500;
+    connect('retry pairing');
+  }, true);
+
   // ---------------------------------------------------------------- connection
   function send(obj) {
     const ws = state.ws;
@@ -149,6 +187,7 @@
   function connect(why) {
     clearTimeout(state.reconnectTimer);
     clearTimeout(state.connectTimer);
+    if (state.pairBlocked) { showPairBlocked(); return; }
     if (state.ws) { try { state.ws.onclose = null; state.ws.close(); } catch { } state.ws = null; }
     state.connecting = true;
     if (!state.hasPicture) setStatus('연결 중…', `${location.host}`);
@@ -174,7 +213,7 @@
       state.lastPong = performance.now();
       const info = screenInfo();
       state.lastScreenKey = screenKey(info);
-      send({ t: 'hello', protocol: PROTOCOL, buildId: BUILD_ID, codecs: state.caps, ua: navigator.userAgent, screen: info });
+      send({ t: 'hello', protocol: PROTOCOL, buildId: BUILD_ID, codecs: state.caps, ua: navigator.userAgent, screen: info, deviceToken: deviceToken() });
       flushLogs();
       if (!state.hasPicture) setStatus('화면 기다리는 중…', '호스트에서 캡처를 시작하고 있습니다.');
     };
@@ -203,6 +242,7 @@
     clearTimeout(state.reconnectTimer);
     if (document.visibilityState === 'hidden') return; // dormant until the app is visible again
     clearTimeout(state.connectTimer);
+    if (state.pairBlocked) { state.connecting = false; showPairBlocked(); return; }
     state.connecting = false;
     state.stats.reconnects++;
     const delay = state.reconnectDelay;
@@ -246,6 +286,25 @@
       }
       case 'notice':
         log('info', 'host notice:', m.text);
+        break;
+      case 'pair':
+        // Unknown iPad: the PC shows a popup with the same code.
+        log('info', `waiting for approval on the PC (code ${m.code})`);
+        state.pairing = true;
+        state.hasPicture = false;
+        setStatus('PC에서 이 iPad를 허용해 주세요', 'PC 화면에 뜬 창의 코드가 아래와 같은지 확인하고 [허용]을 누르세요.', m.code);
+        break;
+      case 'paired':
+        if (state.pairing) log('info', `approved as ${m.deviceId}`);
+        state.pairing = false;
+        canvas.style.visibility = '';
+        if (!state.hasPicture) setStatus('화면 기다리는 중…', '호스트에서 캡처를 시작하고 있습니다.');
+        break;
+      case 'pair-denied':
+        log('warn', `pairing refused: ${m.reason}`);
+        state.pairing = false;
+        state.pairBlocked = m.reason || 'denied';
+        showPairBlocked();
         break;
     }
   }

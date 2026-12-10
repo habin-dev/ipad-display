@@ -139,6 +139,7 @@ public sealed class StreamHub
         session.ResyncNeeded = (s, reason) => Resync(s, reason, resendConfig: false);
         lock (_lock)
         {
+            if (_clients.Contains(session)) return; // approval and a repeated hello can race
             _clients.Add(session);
             session.Attached = true;
             mismatch = StartClientLocked(session);

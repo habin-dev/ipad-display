@@ -43,6 +43,8 @@ public sealed class ClientSession
     public string Id { get; }
     public string Remote { get; }
     public DateTime ConnectedAt { get; }
+    /// <summary>Approved device this connection belongs to (null until approved, or when approval is off).</summary>
+    public string? DeviceId { get; set; }
     public ClientCapabilities Caps { get; set; } = new();
 
     /// <summary>Generation this client is currently receiving; frames of other generations are not offered.</summary>
