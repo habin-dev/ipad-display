@@ -46,8 +46,19 @@ jobs:
           path: /tmp/ipad-display-e2e-*/
           if-no-files-found: ignore
 
+  # Every push that passes CI updates a fixed download location (no zip, no Actions page):
+  #   main            -> release "latest"  https://github.com/<repo>/releases/latest/download/IpadDisplay.exe
+  #   other branches  -> prerelease "dev"  https://github.com/<repo>/releases/download/dev/IpadDisplay.exe
+  # The exe goes straight from this job to the release: no Actions artifact, so the Actions storage
+  # quota (500 MB on a private repo) can never block the download link.
   windows-publish:
+    needs: linux-tests
     runs-on: windows-latest
+    permissions:
+      contents: write
+    concurrency:
+      group: release-${{ github.ref_name }}
+      cancel-in-progress: false
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
@@ -74,46 +85,9 @@ jobs:
         run: |
           $p = Start-Process -FilePath dist\IpadDisplay.exe -ArgumentList '--screenshot-settings','settings.png' -Wait -PassThru
           if ($p.ExitCode -ne 0 -or -not (Test-Path settings.png)) { throw "--screenshot-settings failed ($($p.ExitCode))" }
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: settings-screenshot
-          retention-days: 1
-          path: settings.png
-          if-no-files-found: ignore
-      - uses: actions/upload-artifact@v4
-        with:
-          name: IpadDisplay-win-x64
-          # The release job copies the exe to GitHub Releases; the artifact is only a hand-off.
-          retention-days: 1
-          path: |
-            dist/IpadDisplay.exe
-            scripts/*.ps1
-          if-no-files-found: error
-
-  # Every push that passes CI updates a fixed download location (no zip, no Actions page):
-  #   main            -> release "latest"  https://github.com/<repo>/releases/latest/download/IpadDisplay.exe
-  #   other branches  -> prerelease "dev"  https://github.com/<repo>/releases/download/dev/IpadDisplay.exe
-  release:
-    needs: [linux-tests, windows-publish]
-    if: github.event_name == 'push'
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: write
-    concurrency:
-      group: release-${{ github.ref_name }}
-      cancel-in-progress: false
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          name: IpadDisplay-win-x64
-          path: artifact
-      - uses: actions/download-artifact@v4
-        continue-on-error: true
-        with:
-          name: settings-screenshot
-          path: artifact/screenshots
       - name: Publish to rolling release
+        if: github.event_name == 'push'
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
@@ -128,9 +102,9 @@ jobs:
           FIRST_LINE="$(printf '%s\n' "$COMMIT_MSG" | head -n 1)"
           NOTES="$(printf '빌드: %s\n커밋: %s (%s)\n%s\n\nIpadDisplay.exe 를 받아 기존 파일을 덮어쓰세요 (ffmpeg.exe, 설정은 그대로).\n' \
             "$(date -u '+%Y-%m-%d %H:%M UTC')" "${GITHUB_SHA:0:7}" "$GITHUB_REF_NAME" "$FIRST_LINE")"
-          ls -la artifact/dist artifact/scripts
-          FILES=(artifact/dist/IpadDisplay.exe artifact/scripts/*.ps1)
-          [ -f artifact/screenshots/settings.png ] && FILES+=(artifact/screenshots/settings.png)
+          ls -la dist/IpadDisplay.exe scripts
+          FILES=(dist/IpadDisplay.exe scripts/*.ps1)
+          [ -f settings.png ] && FILES+=(settings.png)
           # Never delete first: a failed create would leave the download link dead.
           if gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
             # Move the tag to this commit, then replace the assets in place.
