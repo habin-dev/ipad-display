@@ -369,7 +369,8 @@ iPad 화면을 만지면 PC 마우스로 동작합니다 (캡처 중인 모니�
 | `RequireApproval` | true | 처음 연결하는 iPad는 PC에서 허용해야 함 ([기기 승인](#기기-승인-d1)) |
 | `LogLevel` | `Information` | `Debug`로 바꾸면 더 자세히 기록 |
 | `LogRetentionDays` | 7 | 로그 보관 일수 |
-| `CheckForUpdates` | true | 하루 한 번 GitHub에서 새 버전을 확인해 트레이로 알림 (자동 설치는 하지 않음) |
+| `CheckForUpdates` | true | 하루 한 번 GitHub에서 새 버전을 확인해 트레이로 알림 (자동 설치는 하지 않음). 설치 프로그램의 "새 버전 자동 확인" 선택이 설치할 때마다 한 번 반영됨 |
+| `InstallerChoiceApplied` | "" | 마지막으로 반영한 설치 프로그램 선택의 시각 (자동 기록, 직접 바꿀 필요 없음) |
 
 ## 자동 복구 동작
 
@@ -495,5 +496,7 @@ LAN 전용입니다 (`LanOnly`로 공인 IP 접속은 차단). 화면 보기와 
 만들 수 있으므로 공유하지 마세요 (진단 zip에는 포함되지 않습니다). iPad에서 CA를 지우려면 설정 › 일반 › VPN 및 기기 관리에서 프로파일을 삭제하세요.
 
 인터넷으로 나가는 통신은 **새 버전 확인** 하나뿐입니다: 하루 한 번 `api.github.com`에 최신 릴리스를 묻고(PC 정보는 보내지 않음,
-GitHub에는 IP 주소가 보임), 새 버전이 있으면 알리기만 합니다. 설정 창 또는 `CheckForUpdates`로 끌 수 있습니다.
+GitHub에는 IP 주소가 보임), 새 버전이 있으면 알리기만 합니다. 설치 프로그램의 "새 버전 자동 확인", 설정 창 또는 `CheckForUpdates`로 끌 수 있습니다
+(설치 프로그램의 선택은 `HKLM\SOFTWARE\IpadDisplay`의 `CheckForUpdates`/`CheckForUpdatesSetAt`에 기록되고, 앱이 사용자 설정에 한 번 옮깁니다).
+전체 내용은 [개인정보 처리 방침](../PRIVACY.md).
 보안 문제는 공개 이슈 대신 [SECURITY.md](../SECURITY.md)의 방법으로 알려 주세요.

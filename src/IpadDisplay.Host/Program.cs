@@ -70,6 +70,7 @@ internal static class Program
 
         var warnings = new List<string>();
         var options = HostOptions.LoadOrCreate(paths.ConfigFile, warnings.Add);
+        ApplyInstallerChoices(options, paths.ConfigFile, warnings);
         HostRuntime? runtimeRef = null;
         var runtime = new HostRuntime(new HostRuntimeSettings
         {
@@ -252,5 +253,25 @@ internal static class Program
             Console.Write(sb.ToString());
         }
         return code;
+    }
+
+    /// <summary>
+    /// The installer records the "check for new versions automatically" choice in HKLM\SOFTWARE\IpadDisplay
+    /// (CheckForUpdates + CheckForUpdatesSetAt). Copy it into this user's settings once per install run.
+    /// </summary>
+    private static void ApplyInstallerChoices(HostOptions options, string configFile, List<string> warnings)
+    {
+        try
+        {
+            using var k = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(@"SOFTWARE\IpadDisplay");
+            if (k == null) return;
+            bool? choice = k.GetValue("CheckForUpdates") is int v ? v != 0 : null;
+            if (options.ApplyInstallerChoice(choice, k.GetValue("CheckForUpdatesSetAt") as string))
+                options.Save(configFile);
+        }
+        catch (Exception ex)
+        {
+            warnings.Add("Could not read the installer's choices: " + ex.Message);
+        }
     }
 }

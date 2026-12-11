@@ -1,3 +1,4 @@
+using IpadDisplay.Core.Config;
 using IpadDisplay.Core.Diagnostics;
 
 namespace IpadDisplay.Tests;
@@ -45,5 +46,29 @@ public class UpdateTests
     {
         Assert.True(UpdateChecker.TryParse(input, out var v));
         Assert.Equal(expected, v.ToString(3));
+    }
+
+    [Fact]
+    public void InstallerChoiceIsAppliedOncePerInstallRun()
+    {
+        var o = new HostOptions();
+        Assert.False(o.ApplyInstallerChoice(null, "20261211080000"));  // no installer (portable use)
+        Assert.False(o.ApplyInstallerChoice(false, null));
+        Assert.True(o.CheckForUpdates);
+
+        Assert.True(o.ApplyInstallerChoice(false, "20261211080000"));  // unticked in the installer
+        Assert.False(o.CheckForUpdates);
+
+        o.CheckForUpdates = true;                                       // later turned on in the settings window
+        Assert.False(o.ApplyInstallerChoice(false, "20261211080000"));  // same install run: the user's choice wins
+        Assert.True(o.CheckForUpdates);
+
+        Assert.True(o.ApplyInstallerChoice(false, "20270101090000"));   // an update installed with it unticked
+        Assert.False(o.CheckForUpdates);
+
+        var path = Path.Combine(Path.GetTempPath(), "ipd-" + Guid.NewGuid().ToString("N"), "config.json");
+        o.Save(path);
+        Assert.Equal("20270101090000", HostOptions.LoadOrCreate(path).InstallerChoiceApplied);
+        Directory.Delete(Path.GetDirectoryName(path)!, true);
     }
 }

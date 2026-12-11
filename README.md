@@ -22,7 +22,8 @@
 1. **[IpadDisplaySetup.exe 다운로드](https://github.com/habin-dev/ipad-display/releases/latest/download/IpadDisplaySetup.exe)**
    ([모든 버전](https://github.com/habin-dev/ipad-display/releases))
 2. 실행하고 **다음**을 누릅니다 (관리자 확인 한 번).
-   SmartScreen이 "Windows의 PC 보호" 창을 띄우면 **추가 정보 → 실행**을 누르세요 (코드 서명 준비 중).
+   SmartScreen이 "Windows의 PC 보호" 창을 띄우면 **추가 정보 → 실행**을 누르세요 ([코드 서명 준비 중](#코드-서명-정책-code-signing-policy)).
+   설치 전에 개인정보 안내와 설치 내용을 보여 주고, **새 버전 자동 확인**을 켤지 고를 수 있습니다.
 3. 설치 프로그램이 앱, 화면 인코더(ffmpeg), 가상 모니터 드라이버, 방화벽 허용까지 한 번에 설치합니다.
 
 ## iPad 연결 (처음 한 번)
@@ -65,12 +66,31 @@
 ## 더 보기
 
 - [자세한 안내](docs/GUIDE.md): 기능별 동작, 유선 연결, 설정 파일, 자동 복구, 로그, 보안, 개발
-- [변경 내역](CHANGELOG.md) · [보안 문제 알리기](SECURITY.md)
+- [변경 내역](CHANGELOG.md) · [보안 문제 알리기](SECURITY.md) · [개인정보 처리 방침](PRIVACY.md)
 
 ## 개인정보
 
 PC 화면과 입력은 같은 네트워크 안에서 PC와 iPad 사이로만 오갑니다. 인터넷으로 나가는 통신은 하루 한 번
-GitHub에 새 버전이 있는지 묻는 것뿐이며(설정에서 끌 수 있음), 사용 기록이나 PC 정보는 어디에도 보내지 않습니다.
+GitHub에 새 버전이 있는지 묻는 것뿐이며(설치할 때 또는 설정 창에서 끌 수 있음), 사용 기록이나 PC 정보는 어디에도 보내지 않습니다.
+자세한 내용과 설치 프로그램이 바꾸는 항목: [개인정보 처리 방침](PRIVACY.md)
+
+## 코드 서명 정책 (Code signing policy)
+
+> **상태: 신청 준비 중.** 지금까지의 릴리스는 서명되어 있지 않습니다. 아래는 승인된 뒤 적용할 정책입니다.
+> *Status: application in preparation. Releases so far are unsigned; this is the policy that will apply once approved.*
+
+Free code signing provided by [SignPath.io](https://about.signpath.io/), certificate by [SignPath Foundation](https://signpath.org/).
+
+- **서명 대상**: 이 저장소의 소스에서 GitHub Actions로 빌드한 `IpadDisplay.exe`와 `IpadDisplaySetup.exe`만 서명합니다.
+  설치 파일에 함께 들어가는 FFmpeg와 Virtual Display Driver는 각 프로젝트가 배포한 그대로 포함합니다.
+  *Only binaries built from this repository by GitHub Actions are signed; bundled upstream binaries are included as published.*
+- **역할 / Team roles**
+  - Committers and reviewers: [habin-dev](https://github.com/habin-dev) (외부 기여는 모두 Pull Request로 받아 리뷰 후 병합)
+  - Approvers: [habin-dev](https://github.com/habin-dev) (릴리스마다 서명 요청을 직접 승인)
+- **개인정보 / Privacy**: [개인정보 처리 방침 / Privacy policy](PRIVACY.md). 새 버전 확인(설치할 때 끌 수 있음) 외에는
+  사용자가 요청하지 않는 한 다른 네트워크 시스템으로 정보를 보내지 않습니다.
+  *This program will not transfer any information to other networked systems unless specifically requested by the user
+  or the person installing or operating it, except the optional daily update check described in the privacy policy.*
 
 ## 라이선스
 

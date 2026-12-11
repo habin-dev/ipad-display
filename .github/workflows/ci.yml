@@ -102,6 +102,9 @@ jobs:
           }
           netsh advfirewall firewall show rule name="iPad Display" | Out-Host
           if ($LASTEXITCODE -ne 0) { throw 'firewall rule missing' }
+          $reg = Get-ItemProperty 'HKLM:\SOFTWARE\IpadDisplay' -ErrorAction SilentlyContinue
+          Write-Host "installer choice: CheckForUpdates=$($reg.CheckForUpdates) SetAt=$($reg.CheckForUpdatesSetAt)"
+          if ($reg.CheckForUpdates -ne 1 -or -not $reg.CheckForUpdatesSetAt) { throw 'update-check choice not recorded' }
           Get-PnpDevice -Class Display -ErrorAction SilentlyContinue | Format-Table -AutoSize Status, FriendlyName, InstanceId | Out-Host
           Get-Content C:\VirtualDisplayDriver\vdd_settings.xml -ErrorAction SilentlyContinue | Select-String '<width>|<g_refresh_rate>' | Select-Object -First 8 | Out-Host
           Start-Sleep -Seconds 5
@@ -112,6 +115,7 @@ jobs:
           for ($i = 0; $i -lt 30 -and (Test-Path "$app\IpadDisplay.exe"); $i++) { Start-Sleep -Seconds 1 }
           Write-Host "uninstall exit code: $($u.ExitCode)"
           if (Test-Path "$app\IpadDisplay.exe") { throw 'files left after uninstall' }
+          if (Test-Path 'HKLM:\SOFTWARE\IpadDisplay') { throw 'registry key left after uninstall' }
           netsh advfirewall firewall show rule name="iPad Display" | Out-Null
           if ($LASTEXITCODE -eq 0) { throw 'firewall rule left after uninstall' }
           Get-PnpDevice -Class Display -ErrorAction SilentlyContinue | Format-Table -AutoSize Status, FriendlyName, InstanceId | Out-Host
@@ -156,7 +160,7 @@ jobs:
             # Versioned release: what users download (releases/latest) and what the update check offers.
             TAG="$GITHUB_REF_NAME"
             SECTION="$(awk -v v="## [$VERSION]" 'index($0, v) == 1 {on=1; next} /^## \[/ {if (on) exit} on' CHANGELOG.md)"
-            NOTES="$(printf '%s\n\n### 설치\n**IpadDisplaySetup.exe** 를 받아 실행하세요 (ffmpeg, 가상 모니터 드라이버, 방화벽 설정 포함).\n이미 설치했다면 같은 파일로 업데이트됩니다 (설정과 허용한 iPad는 그대로).\n\n`IpadDisplay.exe` 는 수동 설치용 앱 단독 파일입니다.\n' "$SECTION")"
+            NOTES="$(printf '%s\n\n### 설치\n**IpadDisplaySetup.exe** 를 받아 실행하세요 (ffmpeg, 가상 모니터 드라이버, 방화벽 설정 포함).\n이미 설치했다면 같은 파일로 업데이트됩니다 (설정과 허용한 iPad는 그대로).\n\n`IpadDisplay.exe` 는 수동 설치용 앱 단독 파일입니다.\n\n[개인정보 처리 방침](https://github.com/habin-dev/ipad-display/blob/main/PRIVACY.md) · [Code signing policy](https://github.com/habin-dev/ipad-display#코드-서명-정책-code-signing-policy)\n' "$SECTION")"
             FILES=(dist/IpadDisplaySetup.exe dist/IpadDisplay.exe)
             if gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
               gh release upload "$TAG" "${FILES[@]}" --repo "$REPO" --clobber

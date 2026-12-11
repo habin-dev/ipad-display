@@ -123,6 +123,12 @@ public sealed class HostOptions
     /// <summary>Once a day, ask GitHub whether a newer release exists and offer it in the tray (nothing is installed automatically).</summary>
     public bool CheckForUpdates { get; set; } = true;
 
+    /// <summary>
+    /// Which installer run's "check for updates" choice has already been copied into this file (a timestamp the
+    /// installer writes). Each install or update applies its choice once; afterwards the settings window wins.
+    /// </summary>
+    public string InstallerChoiceApplied { get; set; } = "";
+
     /// <summary>Minimum log level: Trace, Debug, Information, Warning, Error.</summary>
     public string LogLevel { get; set; } = "Information";
 
@@ -192,6 +198,18 @@ public sealed class HostOptions
         PenMode = string.Equals(PenMode?.Trim(), "mouse", StringComparison.OrdinalIgnoreCase) ? "mouse" : "pen";
         Display = string.IsNullOrWhiteSpace(Display) ? (OutputIndex != 0 ? $"index:{OutputIndex}" : "auto") : Display.Trim();
         return this;
+    }
+
+    /// <summary>
+    /// Copies the installer's update-check choice into these settings if that install run has not been applied yet.
+    /// Returns true when something changed (the caller saves the file).
+    /// </summary>
+    public bool ApplyInstallerChoice(bool? checkForUpdates, string? stamp)
+    {
+        if (checkForUpdates is null || string.IsNullOrWhiteSpace(stamp) || stamp == InstallerChoiceApplied) return false;
+        CheckForUpdates = checkForUpdates.Value;
+        InstallerChoiceApplied = stamp;
+        return true;
     }
 
     public string ToJson() => JsonSerializer.Serialize(this, JsonOptions);
