@@ -1,4 +1,4 @@
-﻿iPad Display - 개인정보와 설치 내용
+﻿DualPad - 개인정보와 설치 내용
 ====================================
 
 [주고받는 정보]
@@ -14,17 +14,17 @@
 - 체크를 끄면 이 통신을 하지 않습니다. 설치 뒤에도 설정 창에서 켜고 끌 수 있습니다.
 
 [설치 프로그램이 바꾸는 것]
-- 프로그램 파일: C:\Program Files\iPad Display (앱, ffmpeg, 라이선스)
+- 프로그램 파일: C:\Program Files\DualPad (앱, ffmpeg, 라이선스)
 - 가상 모니터 드라이버 (선택 항목, Virtual Display Driver, SignPath Foundation 서명):
   가상 모니터 장치를 추가하고 C:\VirtualDisplayDriver 에 설정 파일을 만듭니다.
   드라이버를 설치하는 동안에만 드라이버 서명 인증서를 "신뢰할 수 있는 게시자"에
   추가해 Windows 확인 창 없이 설치하고, 끝나면 바로 제거합니다.
-- Windows 방화벽: iPad가 접속할 수 있도록 iPad Display 앱의 수신 연결을 허용하는 규칙
-- 설정과 기록: %LOCALAPPDATA%\IpadDisplay, %ProgramData%\IpadDisplay
+- Windows 방화벽: iPad가 접속할 수 있도록 DualPad 앱의 수신 연결을 허용하는 규칙
+- 설정과 기록: %LOCALAPPDATA%\DualPad, %ProgramData%\DualPad
 - "Windows 시작 시 실행"은 설정 창에서 직접 켤 때만 등록됩니다.
 
 [제거]
-설정 > 앱 > 설치된 앱 > iPad Display > 제거 를 누르면 위의 항목이 모두 지워집니다.
+설정 > 앱 > 설치된 앱 > DualPad > 제거 를 누르면 위의 항목이 모두 지워집니다.
 (설정과 허용한 iPad 목록은 지울지 물어봅니다.)
 
-전체 내용: https://github.com/habin-dev/ipad-display/blob/main/PRIVACY.md
+전체 내용: https://github.com/habin-dev/dualpad/blob/main/PRIVACY.md

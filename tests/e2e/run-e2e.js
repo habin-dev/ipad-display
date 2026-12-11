@@ -12,8 +12,8 @@ const path = require('path');
 const { chromium } = require('playwright');
 
 const root = path.resolve(__dirname, '..', '..');
-const dll = path.join(root, 'tools', 'IpadDisplay.DevServer', 'bin', 'Debug', 'net8.0', 'IpadDisplay.DevServer.dll');
-const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ipad-display-e2e-'));
+const dll = path.join(root, 'tools', 'DualPad.DevServer', 'bin', 'Debug', 'net8.0', 'DualPad.DevServer.dll');
+const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'dualpad-e2e-'));
 const HTTP = 18180, HTTPS = 18543;
 const base = `https://127.0.0.1:${HTTPS}`;
 const lockFile = path.join(dataDir, 'locked'); // exists = DevServer simulates the Windows lock screen
@@ -130,7 +130,7 @@ async function main() {
 
   await step('restart on request (e.g. display change)', async () => {
     const before = await stats(page);
-    const r = await fetch(`http://127.0.0.1:${HTTP}/api/restart`, { method: 'POST', headers: { 'X-Ipad-Display': '1' } });
+    const r = await fetch(`http://127.0.0.1:${HTTP}/api/restart`, { method: 'POST', headers: { 'X-DualPad': '1' } });
     if (!r.ok) throw new Error('restart endpoint ' + r.status);
     await waitFor('new generation', async () => { const s = await stats(page); return s.gen > before.gen && s.decoded > before.decoded + 20; }, 20000);
   });
@@ -149,7 +149,7 @@ async function main() {
     if ((await stats(page)).reconnects !== before.reconnects) throw new Error('client reconnected while locked');
     fs.unlinkSync(lockFile);                              // "unlock": the Windows host gets a SessionUnlock event
     const t0 = Date.now();
-    await fetch(`http://127.0.0.1:${HTTP}/api/restart`, { method: 'POST', headers: { 'X-Ipad-Display': '1' } });
+    await fetch(`http://127.0.0.1:${HTTP}/api/restart`, { method: 'POST', headers: { 'X-DualPad': '1' } });
     await waitFor('streaming again', async () => { const s = await stats(page); return s.gen > before.gen && s.decoded > before.decoded + 10; }, 10000);
     const after = await stats(page);
     console.log(`        (picture back ${Date.now() - t0} ms after unlock; codec ${before.codec} -> ${after.codec})`);
@@ -406,7 +406,7 @@ async function main() {
   startServer(['--pairing', '--fake-displays', '--virtual-off', '1']);
   await waitFor('server up (pairing)', async () => (await fetch(`http://127.0.0.1:${HTTP}/api/ping`)).ok);
   const pairing = async () => (await fetch(`http://127.0.0.1:${HTTP}/api/pairing`)).json();
-  const pairCmd = (what, id, headers = { 'X-Ipad-Display': '1' }) =>
+  const pairCmd = (what, id, headers = { 'X-DualPad': '1' }) =>
     fetch(`http://127.0.0.1:${HTTP}/api/pairing/${what}?id=${id}`, { method: 'POST', headers });
   const statusText = p => p.evaluate(() => document.getElementById('status-title').textContent + ' | ' + document.getElementById('status-code').textContent);
 

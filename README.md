@@ -1,15 +1,16 @@
-# iPad Display
+# DualPad
 
 **iPad를 Windows PC의 보조 모니터로.** Mac 없이, 앱 스토어 앱 없이, 무료 오픈소스입니다.
+(0.1 버전까지의 이름: iPad Display)
 
-- iPad 홈 화면의 iPad Display 앱을 열면 PC에 모니터가 하나 늘어나고, 닫으면 사라집니다
+- iPad 홈 화면의 DualPad 앱을 열면 PC에 모니터가 하나 늘어나고, 닫으면 사라집니다
 - 화면 크기와 가로·세로 방향을 iPad에 맞춰 자동으로 바꿔서 글자가 선명합니다
 - 그래픽 카드(NVIDIA·AMD·Intel)로 인코딩해서 지연이 짧습니다 (같은 Wi-Fi 또는 USB-C 유선)
 - iPad **터치로 PC 조작**, **애플 펜슬**은 Windows 펜으로 (필압·기울기)
 - 처음 연결하는 iPad는 PC에서 허용해야 화면을 볼 수 있습니다
 
 > 개발 중인 초기 버전(0.x)입니다. Windows 11 + NVIDIA/Intel 그래픽 + iPad Pro(M4)에서 확인했고,
-> AMD 그래픽 등 다른 환경은 아직 확인 중입니다. 문제가 있거나 잘 되는 환경이 있으면 [호환성 보고](https://github.com/habin-dev/ipad-display/issues/new?template=compatibility.yml)로 알려 주세요.
+> AMD 그래픽 등 다른 환경은 아직 확인 중입니다. 문제가 있거나 잘 되는 환경이 있으면 [호환성 보고](https://github.com/habin-dev/dualpad/issues/new?template=compatibility.yml)로 알려 주세요.
 
 ## 준비물
 
@@ -19,8 +20,8 @@
 
 ## 설치
 
-1. **[IpadDisplaySetup.exe 다운로드](https://github.com/habin-dev/ipad-display/releases/latest/download/IpadDisplaySetup.exe)**
-   ([모든 버전](https://github.com/habin-dev/ipad-display/releases))
+1. **[DualPadSetup.exe 다운로드](https://github.com/habin-dev/dualpad/releases/latest/download/DualPadSetup.exe)**
+   ([모든 버전](https://github.com/habin-dev/dualpad/releases))
 2. 실행하고 **다음**을 누릅니다 (관리자 확인 한 번).
    SmartScreen이 "Windows의 PC 보호" 창을 띄우면 **추가 정보 → 실행**을 누르세요 ([코드 서명 준비 중](#코드-서명-정책-code-signing-policy)).
    설치 전에 개인정보 안내와 설치 내용을 보여 주고, **새 버전 자동 확인**을 켤지 고를 수 있습니다.
@@ -33,7 +34,7 @@
 1. iPad 카메라로 QR 코드를 찍고 링크를 엽니다 (Safari).
 2. 페이지 안내대로 **인증서를 설치하고 신뢰**를 켭니다. 다 되면 페이지가 알아서 다음 단계로 넘어갑니다.
 3. **디스플레이 열기** → Safari 공유 버튼 → **홈 화면에 추가**.
-4. 홈 화면의 iPad Display 앱을 열면 PC에 **"새 iPad 연결 요청"** 창이 뜹니다. iPad와 코드가 같으면 **허용**.
+4. 홈 화면의 DualPad 앱을 열면 PC에 **"새 iPad 연결 요청"** 창이 뜹니다. iPad와 코드가 같으면 **허용**.
 
 이후에는 **iPad 앱을 열기만 하면** 됩니다. PC는 켜질 때 트레이에서 조용히 기다립니다.
 
@@ -53,7 +54,7 @@
 
 ## 제거
 
-설정 › 앱 › 설치된 앱 › **iPad Display** › 제거. 앱, 가상 모니터 드라이버, 방화벽 규칙, 자동 실행이 지워지고
+설정 › 앱 › 설치된 앱 › **DualPad** › 제거. 앱, 가상 모니터 드라이버, 방화벽 규칙, 자동 실행이 지워지고
 설정과 허용한 iPad 목록을 지울지 물어봅니다. iPad에서는 홈 화면 아이콘과 설정 › 일반 › VPN 및 기기 관리의 인증서 프로파일을 지우세요.
 
 ## 문제가 있을 때
@@ -81,7 +82,7 @@ GitHub에 새 버전이 있는지 묻는 것뿐이며(설치할 때 또는 설�
 
 Free code signing provided by [SignPath.io](https://about.signpath.io/), certificate by [SignPath Foundation](https://signpath.org/).
 
-- **서명 대상**: 이 저장소의 소스에서 GitHub Actions로 빌드한 `IpadDisplay.exe`와 `IpadDisplaySetup.exe`만 서명합니다.
+- **서명 대상**: 이 저장소의 소스에서 GitHub Actions로 빌드한 `DualPad.exe`와 `DualPadSetup.exe`만 서명합니다.
   설치 파일에 함께 들어가는 FFmpeg와 Virtual Display Driver는 각 프로젝트가 배포한 그대로 포함합니다.
   *Only binaries built from this repository by GitHub Actions are signed; bundled upstream binaries are included as published.*
 - **역할 / Team roles**
@@ -92,9 +93,16 @@ Free code signing provided by [SignPath.io](https://about.signpath.io/), certifi
   *This program will not transfer any information to other networked systems unless specifically requested by the user
   or the person installing or operating it, except the optional daily update check described in the privacy policy.*
 
+## 후원
+
+DualPad는 무료입니다. 계속 개발하는 데 도움을 주고 싶다면 [GitHub Sponsors](https://github.com/sponsors/habin-dev)로 후원해 주세요.
+잘 되는 환경을 [호환성 보고](https://github.com/habin-dev/dualpad/issues/new?template=compatibility.yml)로 알려 주시는 것도 큰 도움이 됩니다.
+
 ## 라이선스
 
 [MIT](LICENSE). 함께 배포하는 프로그램: [FFmpeg](https://ffmpeg.org/) (LGPL 빌드),
 [Virtual Display Driver](https://github.com/VirtualDrivers/Virtual-Display-Driver) (MIT),
 [QRCoder](https://github.com/codebude/QRCoder) (MIT), .NET (MIT) —
 자세한 고지는 [installer/THIRD-PARTY-NOTICES.txt](installer/THIRD-PARTY-NOTICES.txt) (설치 폴더의 `licenses`).
+
+iPad와 Apple Pencil은 Apple Inc.의 상표입니다. DualPad는 Apple과 관련이 없는 독립 프로젝트입니다.

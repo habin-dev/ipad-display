@@ -28,9 +28,9 @@ jobs:
           fi
           ffmpeg -hide_banner -version | head -n 1
       - name: Build (all projects, including the Windows host via EnableWindowsTargeting)
-        run: dotnet build IpadDisplay.sln -c Debug
+        run: dotnet build DualPad.sln -c Debug
       - name: Unit tests
-        run: dotnet test tests/IpadDisplay.Tests --no-build
+        run: dotnet test tests/DualPad.Tests --no-build
       - name: End-to-end test (headless Chromium)
         working-directory: tests/e2e
         run: |
@@ -43,12 +43,12 @@ jobs:
         with:
           name: e2e-logs
           retention-days: 7
-          path: /tmp/ipad-display-e2e-*/
+          path: /tmp/dualpad-e2e-*/
           if-no-files-found: ignore
 
   # Every push that passes CI updates a fixed download location (no zip, no Actions page):
-  #   main            -> release "latest"  https://github.com/<repo>/releases/latest/download/IpadDisplay.exe
-  #   other branches  -> prerelease "dev"  https://github.com/<repo>/releases/download/dev/IpadDisplay.exe
+  #   main            -> release "latest"  https://github.com/<repo>/releases/latest/download/DualPad.exe
+  #   other branches  -> prerelease "dev"  https://github.com/<repo>/releases/download/dev/DualPad.exe
   # The exe goes straight from this job to the release: no Actions artifact, so the Actions storage
   # quota (500 MB on a private repo) can never block the download link.
   windows-publish:
@@ -81,69 +81,93 @@ jobs:
           echo "VERSION=$VERSION" >> "$GITHUB_ENV"
           echo "version: $VERSION"
       - name: Publish self-contained exe
-        run: dotnet publish src/IpadDisplay.Host/IpadDisplay.Host.csproj -c Release -r win-x64 -o dist "-p:Version=${{ env.VERSION }}"
+        run: dotnet publish src/DualPad.Host/DualPad.Host.csproj -c Release -r win-x64 -o dist "-p:Version=${{ env.VERSION }}"
       - name: Build the installer (app + LGPL ffmpeg + virtual display driver)
         shell: pwsh
         run: |
           # Korean is built into Inno Setup 6.3+; the runner image may have an older one.
           choco upgrade innosetup -y --no-progress
           .\scripts\build-installer.ps1 -Version "${{ env.VERSION }}" -SkipPublish
-          Get-Item dist\IpadDisplaySetup.exe | Format-List Name, Length
+          Get-Item dist\DualPadSetup.exe | Format-List Name, Length
       - name: Install, check and uninstall silently
         shell: pwsh
         run: |
-          $app = "$env:ProgramFiles\iPad Display"
-          $p = Start-Process dist\IpadDisplaySetup.exe -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/LOG=setup.log' -Wait -PassThru
+          $app = "$env:ProgramFiles\DualPad"
+          $p = Start-Process dist\DualPadSetup.exe -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/LOG=setup.log' -Wait -PassThru
           Write-Host "setup exit code: $($p.ExitCode)"
-          Get-Content "$env:ProgramData\IpadDisplay\driver.log" -ErrorAction SilentlyContinue
+          Get-Content "$env:ProgramData\DualPad\driver.log" -ErrorAction SilentlyContinue
           if ($p.ExitCode -ne 0) { Get-Content setup.log -Tail 40; throw "setup failed ($($p.ExitCode))" }
-          foreach ($f in 'IpadDisplay.exe', 'ffmpeg.exe', 'driver\MttVDD.inf', 'licenses\THIRD-PARTY-NOTICES.txt', 'unins000.exe') {
+          foreach ($f in 'DualPad.exe', 'ffmpeg.exe', 'driver\MttVDD.inf', 'licenses\THIRD-PARTY-NOTICES.txt', 'unins000.exe') {
             if (-not (Test-Path "$app\$f")) { throw "missing after install: $f" }
           }
-          netsh advfirewall firewall show rule name="iPad Display" | Out-Host
+          netsh advfirewall firewall show rule name="DualPad" | Out-Host
           if ($LASTEXITCODE -ne 0) { throw 'firewall rule missing' }
-          $reg = Get-ItemProperty 'HKLM:\SOFTWARE\IpadDisplay' -ErrorAction SilentlyContinue
+          $reg = Get-ItemProperty 'HKLM:\SOFTWARE\DualPad' -ErrorAction SilentlyContinue
           Write-Host "installer choice: CheckForUpdates=$($reg.CheckForUpdates) SetAt=$($reg.CheckForUpdatesSetAt)"
           if ($reg.CheckForUpdates -ne 1 -or -not $reg.CheckForUpdatesSetAt) { throw 'update-check choice not recorded' }
           Get-PnpDevice -Class Display -ErrorAction SilentlyContinue | Format-Table -AutoSize Status, FriendlyName, InstanceId | Out-Host
           Get-Content C:\VirtualDisplayDriver\vdd_settings.xml -ErrorAction SilentlyContinue | Select-String '<width>|<g_refresh_rate>' | Select-Object -First 8 | Out-Host
           Start-Sleep -Seconds 5
-          $l = Start-Process "$app\IpadDisplay.exe" -ArgumentList '--list-displays','--out','installed-displays.txt' -Wait -PassThru
+          $l = Start-Process "$app\DualPad.exe" -ArgumentList '--list-displays','--out','installed-displays.txt' -Wait -PassThru
           Get-Content installed-displays.txt
-          Copy-Item "$env:ProgramData\IpadDisplay\driver.log" install-driver.log -ErrorAction SilentlyContinue
+          Copy-Item "$env:ProgramData\DualPad\driver.log" install-driver.log -ErrorAction SilentlyContinue
           $u = Start-Process "$app\unins000.exe" -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -Wait -PassThru
-          for ($i = 0; $i -lt 30 -and (Test-Path "$app\IpadDisplay.exe"); $i++) { Start-Sleep -Seconds 1 }
+          for ($i = 0; $i -lt 30 -and (Test-Path "$app\DualPad.exe"); $i++) { Start-Sleep -Seconds 1 }
           Write-Host "uninstall exit code: $($u.ExitCode)"
-          if (Test-Path "$app\IpadDisplay.exe") { throw 'files left after uninstall' }
-          if (Test-Path 'HKLM:\SOFTWARE\IpadDisplay') { throw 'registry key left after uninstall' }
-          netsh advfirewall firewall show rule name="iPad Display" | Out-Null
+          if (Test-Path "$app\DualPad.exe") { throw 'files left after uninstall' }
+          if (Test-Path 'HKLM:\SOFTWARE\DualPad') { throw 'registry key left after uninstall' }
+          netsh advfirewall firewall show rule name="DualPad" | Out-Null
           if ($LASTEXITCODE -eq 0) { throw 'firewall rule left after uninstall' }
           Get-PnpDevice -Class Display -ErrorAction SilentlyContinue | Format-Table -AutoSize Status, FriendlyName, InstanceId | Out-Host
           if (Get-PnpDevice -ErrorAction SilentlyContinue | Where-Object { $_.HardwareID -contains 'Root\MttVDD' }) { throw 'virtual display device left after uninstall' }
           Write-Host 'install/uninstall OK'
           exit 0  # netsh above failed on purpose (rule gone); do not let its exit code fail the step
+      - name: Update from 0.1.0 (released as "iPad Display")
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download v0.1.0 --repo "${{ github.repository }}" --pattern IpadDisplaySetup.exe --dir old
+          $p = Start-Process old\IpadDisplaySetup.exe -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/TASKS=','/LOG=old-setup.log' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "0.1.0 setup failed ($($p.ExitCode))" }
+          $app = "$env:ProgramFiles\iPad Display"
+          if (-not (Test-Path "$app\IpadDisplay.exe")) { throw '0.1.0 not installed' }
+          $p = Start-Process dist\DualPadSetup.exe -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/TASKS=updatecheck','/LOG=update-setup.log' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { Get-Content update-setup.log -Tail 40; throw "update failed ($($p.ExitCode))" }
+          Get-ChildItem $app | Format-Table -AutoSize Name, Length | Out-Host
+          if (-not (Test-Path "$app\DualPad.exe")) { throw 'DualPad.exe missing after update (same AppId should reuse the folder)' }
+          if (Test-Path "$app\IpadDisplay.exe") { throw 'old IpadDisplay.exe left after update' }
+          netsh advfirewall firewall show rule name="iPad Display" | Out-Null
+          if ($LASTEXITCODE -eq 0) { throw 'old firewall rule left after update' }
+          netsh advfirewall firewall show rule name="DualPad" | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw 'new firewall rule missing after update' }
+          $u = Start-Process "$app\unins000.exe" -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -Wait -PassThru
+          for ($i = 0; $i -lt 30 -and (Test-Path "$app\DualPad.exe"); $i++) { Start-Sleep -Seconds 1 }
+          if (Test-Path "$app\DualPad.exe") { throw 'files left after uninstall' }
+          Write-Host 'update from 0.1.0 OK'
+          exit 0
       - name: Smoke test DXGI display enumeration (--list-displays)
         shell: pwsh
         run: |
-          $p = Start-Process -FilePath dist\IpadDisplay.exe -ArgumentList '--list-displays','--out','displays.txt' -Wait -PassThru
+          $p = Start-Process -FilePath dist\DualPad.exe -ArgumentList '--list-displays','--out','displays.txt' -Wait -PassThru
           Get-Content displays.txt
           if ($p.ExitCode -ne 0) { throw "--list-displays failed with exit code $($p.ExitCode)" }
       - name: Smoke test input injection (--self-test-input, informational)
         shell: pwsh
         continue-on-error: true
         run: |
-          $p = Start-Process -FilePath dist\IpadDisplay.exe -ArgumentList '--self-test-input','--out','input.txt' -Wait -PassThru
+          $p = Start-Process -FilePath dist\DualPad.exe -ArgumentList '--self-test-input','--out','input.txt' -Wait -PassThru
           Get-Content input.txt
           if ($p.ExitCode -ne 0) { throw "--self-test-input exit code $($p.ExitCode)" }
       - name: Render the settings window (layout check)
         shell: pwsh
         continue-on-error: true
         run: |
-          $p = Start-Process -FilePath dist\IpadDisplay.exe -ArgumentList '--screenshot-settings','settings.png' -Wait -PassThru
+          $p = Start-Process -FilePath dist\DualPad.exe -ArgumentList '--screenshot-settings','settings.png' -Wait -PassThru
           if ($p.ExitCode -ne 0 -or -not (Test-Path settings.png)) { throw "--screenshot-settings failed ($($p.ExitCode))" }
-          $p = Start-Process -FilePath dist\IpadDisplay.exe -ArgumentList '--screenshot-pairing','pairing.png' -Wait -PassThru
+          $p = Start-Process -FilePath dist\DualPad.exe -ArgumentList '--screenshot-pairing','pairing.png' -Wait -PassThru
           if ($p.ExitCode -ne 0 -or -not (Test-Path pairing.png)) { throw "--screenshot-pairing failed ($($p.ExitCode))" }
-          $p = Start-Process -FilePath dist\IpadDisplay.exe -ArgumentList '--screenshot-connect','connect.png' -Wait -PassThru
+          $p = Start-Process -FilePath dist\DualPad.exe -ArgumentList '--screenshot-connect','connect.png' -Wait -PassThru
           if ($p.ExitCode -ne 0 -or -not (Test-Path connect.png)) { throw "--screenshot-connect failed ($($p.ExitCode))" }
       - name: Publish release
         if: github.event_name == 'push'
@@ -154,20 +178,20 @@ jobs:
           COMMIT_MSG: ${{ github.event.head_commit.message }}
         run: |
           set -euo pipefail
-          ls -la dist/IpadDisplaySetup.exe dist/IpadDisplay.exe
+          ls -la dist/DualPadSetup.exe dist/DualPad.exe
 
           if [ "$GITHUB_REF_TYPE" = "tag" ]; then
             # Versioned release: what users download (releases/latest) and what the update check offers.
             TAG="$GITHUB_REF_NAME"
             SECTION="$(awk -v v="## [$VERSION]" 'index($0, v) == 1 {on=1; next} /^## \[/ {if (on) exit} on' CHANGELOG.md)"
-            NOTES="$(printf '%s\n\n### 설치\n**IpadDisplaySetup.exe** 를 받아 실행하세요 (ffmpeg, 가상 모니터 드라이버, 방화벽 설정 포함).\n이미 설치했다면 같은 파일로 업데이트됩니다 (설정과 허용한 iPad는 그대로).\n\n`IpadDisplay.exe` 는 수동 설치용 앱 단독 파일입니다.\n\n[개인정보 처리 방침](https://github.com/habin-dev/ipad-display/blob/main/PRIVACY.md) · [Code signing policy](https://github.com/habin-dev/ipad-display#코드-서명-정책-code-signing-policy)\n' "$SECTION")"
-            FILES=(dist/IpadDisplaySetup.exe dist/IpadDisplay.exe)
+            NOTES="$(printf '%s\n\n### 설치\n**DualPadSetup.exe** 를 받아 실행하세요 (ffmpeg, 가상 모니터 드라이버, 방화벽 설정 포함).\n이미 설치했다면 같은 파일로 업데이트됩니다 (설정과 허용한 iPad는 그대로).\n\n`DualPad.exe` 는 수동 설치용 앱 단독 파일입니다.\n\n[개인정보 처리 방침](https://github.com/habin-dev/dualpad/blob/main/PRIVACY.md) · [Code signing policy](https://github.com/habin-dev/dualpad#코드-서명-정책-code-signing-policy)\n' "$SECTION")"
+            FILES=(dist/DualPadSetup.exe dist/DualPad.exe)
             if gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
               gh release upload "$TAG" "${FILES[@]}" --repo "$REPO" --clobber
-              gh release edit "$TAG" --repo "$REPO" --title "iPad Display $VERSION" --notes "$NOTES" --latest
+              gh release edit "$TAG" --repo "$REPO" --title "DualPad $VERSION" --notes "$NOTES" --latest
             else
               gh release create "$TAG" "${FILES[@]}" --repo "$REPO" --verify-tag \
-                --title "iPad Display $VERSION" --notes "$NOTES" --latest
+                --title "DualPad $VERSION" --notes "$NOTES" --latest
             fi
             gh release view "$TAG" --repo "$REPO" --json assets --jq '.assets[].name'
             exit 0
@@ -186,7 +210,7 @@ jobs:
           FIRST_LINE="$(printf '%s\n' "$COMMIT_MSG" | head -n 1)"
           NOTES="$(printf '테스트용 빌드입니다. 일반 사용은 Releases의 최신 버전(vX.Y.Z)을 받으세요.\n\n버전: %s\n빌드: %s\n커밋: %s (%s)\n%s\n' \
             "$VERSION" "$(date -u '+%Y-%m-%d %H:%M UTC')" "${GITHUB_SHA:0:7}" "$GITHUB_REF_NAME" "$FIRST_LINE")"
-          FILES=(dist/IpadDisplaySetup.exe dist/IpadDisplay.exe scripts/*.ps1)
+          FILES=(dist/DualPadSetup.exe dist/DualPad.exe scripts/*.ps1)
           [ -f settings.png ] && FILES+=(settings.png)
           [ -f pairing.png ] && FILES+=(pairing.png)
           [ -f connect.png ] && FILES+=(connect.png)

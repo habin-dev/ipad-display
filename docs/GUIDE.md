@@ -1,4 +1,4 @@
-# iPad Display 자세한 안내
+# DualPad 자세한 안내
 
 [← README](../README.md) · 처음 쓰는 분은 README의 설치·연결 순서만 보셔도 됩니다.
 이 문서는 기능별 자세한 동작, 설정 파일, 문제 해결, 개발 정보를 모은 것입니다.
@@ -72,13 +72,13 @@ Windows 호스트 (C# .NET 8 트레이 앱)                                     
 
 | 버전 | 다운로드 |
 |---|---|
-| 최신 버전 (권장) | <https://github.com/habin-dev/ipad-display/releases/latest/download/IpadDisplaySetup.exe> |
-| `main` 최신 빌드 (테스트용) | <https://github.com/habin-dev/ipad-display/releases/download/main-build/IpadDisplaySetup.exe> |
-| 개발 중 (작업 브랜치, 테스트용) | <https://github.com/habin-dev/ipad-display/releases/download/dev/IpadDisplaySetup.exe> |
+| 최신 버전 (권장) | <https://github.com/habin-dev/dualpad/releases/latest/download/DualPadSetup.exe> |
+| `main` 최신 빌드 (테스트용) | <https://github.com/habin-dev/dualpad/releases/download/main-build/DualPadSetup.exe> |
+| 개발 중 (작업 브랜치, 테스트용) | <https://github.com/habin-dev/dualpad/releases/download/dev/DualPadSetup.exe> |
 
-`IpadDisplaySetup.exe`를 실행하고 **다음**만 누르면 됩니다 (관리자 확인 한 번). 설치 프로그램이 하는 일:
+`DualPadSetup.exe`를 실행하고 **다음**만 누르면 됩니다 (관리자 확인 한 번). 설치 프로그램이 하는 일:
 
-- `C:\Program Files\iPad Display`에 앱과 **ffmpeg**(LGPL 빌드: NVENC/AMF/Quick Sync, GPU가 없으면 OpenH264) 설치
+- `C:\Program Files\DualPad`에 앱과 **ffmpeg**(LGPL 빌드: NVENC/AMF/Quick Sync, GPU가 없으면 OpenH264) 설치
 - **가상 모니터 드라이버**([Virtual Display Driver](https://github.com/VirtualDrivers/Virtual-Display-Driver), MIT, 서명됨) 설치,
   설정 파일(`C:\VirtualDisplayDriver\vdd_settings.xml`)에 iPad 해상도(아래 표)와 60/120Hz를 미리 추가
   (주사율은 60/120Hz만 남김: 해상도×주사율 조합이 너무 많으면 드라이버가 모니터를 아예 만들지 못함)
@@ -94,9 +94,9 @@ Pro 11"/Air 11" 2388x1668, Air 10.9"/iPad 10세대·A16 2360x1640, mini 6·7 226
 목록에 없는 크기의 iPad가 연결되면 PC에 **"iPad 해상도 추가"** 안내가 뜹니다. **예**를 누르면 Windows 관리자 확인 창이 한 번 뜨고,
 해상도를 추가한 뒤 가상 모니터를 다시 시작합니다 (iPad마다 처음 한 번; 나중에 하려면 트레이 메뉴 **iPad 해상도를 가상 모니터에 추가…**).
 
-**제거**: 설정 › 앱 › 설치된 앱 › iPad Display › 제거. 앱, ffmpeg, 방화벽 규칙, 시작 시 자동 실행, 그리고 설치 프로그램이 넣은
+**제거**: 설정 › 앱 › 설치된 앱 › DualPad › 제거. 앱, ffmpeg, 방화벽 규칙, 시작 시 자동 실행, 그리고 설치 프로그램이 넣은
 가상 모니터 드라이버까지 지웁니다 (설치 전에 직접 설치해 둔 드라이버는 그대로 둠). 설정·인증서·허용한 iPad 목록을 지울지 물어봅니다.
-드라이버 설치·제거 기록: `%ProgramData%\IpadDisplay\driver.log`.
+드라이버 설치·제거 기록: `%ProgramData%\DualPad\driver.log`.
 
 > 아직 코드 서명이 없어서 처음 실행 시 SmartScreen이 막으면 **추가 정보 → 실행**을 누르세요 (D4에서 서명 예정).
 > 드라이버는 Microsoft가 아니라 SignPath Foundation이 서명했으므로, 설치하는 동안에만 그 게시자를 "신뢰할 수 있는 게시자"에
@@ -104,33 +104,33 @@ Pro 11"/Air 11" 2388x1668, Air 10.9"/iPad 10세대·A16 2360x1640, mini 6·7 226
 
 ### 방법 B: exe만 받기 (수동 설치)
 
-CI를 통과한 빌드는 `IpadDisplay.exe` 하나로도 올라갑니다. 이 경우 ffmpeg, 가상 모니터 드라이버, 방화벽은 직접 준비합니다
+CI를 통과한 빌드는 `DualPad.exe` 하나로도 올라갑니다. 이 경우 ffmpeg, 가상 모니터 드라이버, 방화벽은 직접 준비합니다
 (아래 [실행 방법](#실행-방법), [확장 모니터로 쓰기](#확장-모니터로-쓰기-p1-가상-디스플레이) 참고).
 
 | 버전 | 다운로드 |
 |---|---|
-| 최신 버전 (권장) | <https://github.com/habin-dev/ipad-display/releases/latest/download/IpadDisplay.exe> |
-| `main` 최신 빌드 (테스트용) | <https://github.com/habin-dev/ipad-display/releases/download/main-build/IpadDisplay.exe> |
-| 개발 중 (작업 브랜치, 테스트용) | <https://github.com/habin-dev/ipad-display/releases/download/dev/IpadDisplay.exe> |
+| 최신 버전 (권장) | <https://github.com/habin-dev/dualpad/releases/latest/download/DualPad.exe> |
+| `main` 최신 빌드 (테스트용) | <https://github.com/habin-dev/dualpad/releases/download/main-build/DualPad.exe> |
+| 개발 중 (작업 브랜치, 테스트용) | <https://github.com/habin-dev/dualpad/releases/download/dev/DualPad.exe> |
 
-받은 파일로 기존 `IpadDisplay.exe`를 덮어쓰면 됩니다 (실행 중이면 트레이에서 먼저 종료).
-어떤 커밋의 빌드인지는 [Releases](https://github.com/habin-dev/ipad-display/releases) 페이지에, 실행 중인 버전은 로그 첫 줄(`host 0.1.0+<커밋>`)에 나옵니다.
+받은 파일로 기존 `DualPad.exe`를 덮어쓰면 됩니다 (실행 중이면 트레이에서 먼저 종료).
+어떤 커밋의 빌드인지는 [Releases](https://github.com/habin-dev/dualpad/releases) 페이지에, 실행 중인 버전은 로그 첫 줄(`host 0.1.0+<커밋>`)에 나옵니다.
 보조 스크립트(`allow-firewall.ps1`, `collect-logs.ps1`)도 같은 Releases 페이지에 있습니다.
 
 ### 방법 C: PC에서 직접 빌드
 
 ```powershell
-git clone https://github.com/habin-dev/ipad-display.git
-cd ipad-display
-.\scripts\publish.ps1            # dist\IpadDisplay.exe 하나 (.NET 런타임 포함)
-.\scripts\build-installer.ps1    # dist\IpadDisplaySetup.exe (Inno Setup 6.3 이상 필요; ffmpeg·드라이버를 받아 해시 확인 후 포함)
+git clone https://github.com/habin-dev/dualpad.git
+cd dualpad
+.\scripts\publish.ps1            # dist\DualPad.exe 하나 (.NET 런타임 포함)
+.\scripts\build-installer.ps1    # dist\DualPadSetup.exe (Inno Setup 6.3 이상 필요; ffmpeg·드라이버를 받아 해시 확인 후 포함)
 ```
 
 ## 실행 방법
 
-1. **ffmpeg 배치** (설치 프로그램을 썼다면 건너뜀): `ffmpeg.exe`를 `IpadDisplay.exe`와 같은 폴더에 두세요.
-   (또는 `%LOCALAPPDATA%\IpadDisplay\ffmpeg\bin\ffmpeg.exe`, PATH, 또는 `config.json`의 `FfmpegPath`)
-2. **실행**: `IpadDisplay.exe`를 더블클릭하면 알림 영역(트레이)에 모니터 모양 아이콘이 생깁니다 (cmd 창 필요 없음).
+1. **ffmpeg 배치** (설치 프로그램을 썼다면 건너뜀): `ffmpeg.exe`를 `DualPad.exe`와 같은 폴더에 두세요.
+   (또는 `%LOCALAPPDATA%\DualPad\ffmpeg\bin\ffmpeg.exe`, PATH, 또는 `config.json`의 `FfmpegPath`)
+2. **실행**: `DualPad.exe`를 더블클릭하면 알림 영역(트레이)에 모니터 모양 아이콘이 생깁니다 (cmd 창 필요 없음).
    처음 실행할 때 **Windows 시작 시 자동 실행**이 등록되므로, 이후에는 PC를 켜면 트레이에서 조용히 대기합니다
    (트레이 메뉴에서 끌 수 있음).
    - 아이콘 색: 파랑=대기, 노랑=캡처 시작 중, 초록=전송 중, 주황=복구 중, 회색=캡처 대기(잠금 화면 등), 빨강=ffmpeg 문제
@@ -147,12 +147,12 @@ cd ipad-display
    (설정 앱에서 돌아오면 자동으로 다시 확인). PC의 창에도 iPad가 어느 단계까지 왔는지 표시됩니다.
    1. 인증서 다운로드 → 허용
    2. 설정 앱 → 프로파일이 다운로드됨 → 설치
-   3. **설정 › 일반 › 정보 › 인증서 신뢰 설정 → "iPad Display Local CA" 켜기** (빠뜨리기 쉬움)
+   3. **설정 › 일반 › 정보 › 인증서 신뢰 설정 → "DualPad Local CA" 켜기** (빠뜨리기 쉬움)
    4. 디스플레이 열기 → Safari 공유 버튼 → **홈 화면에 추가**. Safari 탭에서 열면 연결하지 않고 이 안내만 보여 줍니다
       (탭과 홈 화면 앱은 저장소가 달라서, 탭에서 연결하면 PC에서 두 번 허용해야 하기 때문). "Safari에서 그냥 쓰기"로 건너뛸 수 있습니다.
    5. 홈 화면 앱을 처음 열면 iPad에 6자리 코드가 나오고, PC에 **"새 iPad 연결 요청"** 창이 뜹니다.
       코드가 같으면 **허용**을 누르세요 (한 번만; [기기 승인](#기기-승인-d1) 참고).
-5. 이후에는 **iPad 홈 화면의 iPad Display 앱을 열면 켜지고, 닫으면 꺼집니다.** PC에서 누를 것은 없습니다.
+5. 이후에는 **iPad 홈 화면의 DualPad 앱을 열면 켜지고, 닫으면 꺼집니다.** PC에서 누를 것은 없습니다.
    - 앱을 열면: 가상 모니터가 iPad 해상도로 붙고(마지막으로 둔 위치에) 화면 전송이 시작됩니다.
    - 앱을 닫거나 다른 앱으로 가면: 5초 뒤 가상 모니터가 떨어집니다(그 모니터의 창은 Windows가 주 모니터로 옮김).
      5초 안에 돌아오면 그대로 이어집니다. 시간은 `VirtualDisplayOffDelaySeconds`로 바꿀 수 있습니다.
@@ -172,11 +172,11 @@ cd ipad-display
 ### 실행 옵션
 
 ```
-IpadDisplay.exe                 트레이 앱 (일반 사용; 더블클릭)
-IpadDisplay.exe --autostart     Windows 시작 시 자동 실행용 (시작 알림 풍선 없이 조용히 대기)
-IpadDisplay.exe --console       콘솔 창에 로그를 실시간 출력 (문제 확인용)
-IpadDisplay.exe --data <폴더>   데이터 폴더 변경 (기본 %LOCALAPPDATA%\IpadDisplay)
-IpadDisplay.exe --list-displays 캡처할 수 있는 모니터 목록, 지원 해상도, "auto"가 고를 모니터 출력
+DualPad.exe                 트레이 앱 (일반 사용; 더블클릭)
+DualPad.exe --autostart     Windows 시작 시 자동 실행용 (시작 알림 풍선 없이 조용히 대기)
+DualPad.exe --console       콘솔 창에 로그를 실시간 출력 (문제 확인용)
+DualPad.exe --data <폴더>   데이터 폴더 변경 (기본 %LOCALAPPDATA%\DualPad)
+DualPad.exe --list-displays 캡처할 수 있는 모니터 목록, 지원 해상도, "auto"가 고를 모니터 출력
 ```
 
 ## 확장 모니터로 쓰기 (P1: 가상 디스플레이)
@@ -231,7 +231,7 @@ iPad Pro 13" 해상도를 가로·세로 두 방향 모두 추가합니다 (다�
 **사용 안 함 → 사용**, 또는 PC 재부팅. iPad Pro 11"는 2420x1668 / 1668x2420을 넣으면 됩니다.
 
 > 해상도 항목 이름과 적용 방법은 드라이버 문서를 기준으로 했지만 버전에 따라 다를 수 있습니다.
-> `IpadDisplay.exe --list-displays`로 가상 모니터의 지원 해상도 목록에 2752x2064가 보이면 성공입니다.
+> `DualPad.exe --list-displays`로 가상 모니터의 지원 해상도 목록에 2752x2064가 보이면 성공입니다.
 
 ### 3. Windows 디스플레이 설정
 
@@ -263,7 +263,7 @@ iPad Pro 13" 해상도를 가로·세로 두 방향 모두 추가합니다 (다�
   드라이버는 설치된 채로 남고, Windows 설정 › 디스플레이에서 "이 디스플레이 연결 끊기"를 누른 것과 같은 상태가 됩니다.
 - 드라이버 문서에 따르면 **GPU 드라이버를 업데이트하기 전에는 Virtual Display Driver를 제거**하는 것이 좋습니다.
   화면이 안 나오는 문제가 생기면 `Win + P`로 표시 모드를 바꾸거나 안전 모드에서 장치를 제거하세요.
-- 제거: 설치 프로그램이 넣었다면 iPad Display를 제거할 때 함께 지워집니다. 직접 설치했다면 설정 › 앱 › 설치된 앱 › Virtual Display Driver › 제거.
+- 제거: 설치 프로그램이 넣었다면 DualPad를 제거할 때 함께 지워집니다. 직접 설치했다면 설정 › 앱 › 설치된 앱 › Virtual Display Driver › 제거.
 
 ## iPad 터치로 조작하기 (P2)
 
@@ -280,7 +280,7 @@ iPad 화면을 만지면 PC 마우스로 동작합니다 (캡처 중인 모니�
 
 - 트레이 메뉴 **iPad 터치로 PC 조작**(설정 `AllowInput`)으로 끄고 켤 수 있습니다.
 - Windows 보안 정책상 **관리자 권한으로 실행된 창**(작업 관리자, 관리자 PowerShell 등)은 일반 권한으로 실행한 호스트가 조작할 수 없습니다.
-  필요하면 `IpadDisplay.exe`를 관리자 권한으로 실행하세요.
+  필요하면 `DualPad.exe`를 관리자 권한으로 실행하세요.
 - 연결이 끊기거나 손가락을 뗀 신호가 사라져도 눌린 마우스 버튼은 자동으로 해제됩니다 (끊김 즉시, 최대 20초).
 
 ## 애플 펜슬 (P3)
@@ -292,7 +292,7 @@ iPad 화면을 만지면 PC 마우스로 동작합니다 (캡처 중인 모니�
 - 펜 입력을 넣을 수 없는 환경(구버전 Windows 등)에서는 자동으로 마우스(왼쪽 버튼 드래그)로 동작하고 로그에 남깁니다.
 - 트레이 메뉴 **애플 펜슬을 펜으로**를 끄면(설정 `PenMode: "mouse"`) 항상 마우스로 동작합니다. 필압을 모르는 앱에서 드래그가 더 자연스러울 때 사용하세요.
 - 상태 페이지(`/api/status`)의 `input.pen`이 현재 방식(`pen`/`mouse`), `input.penSamples`가 받은 펜 샘플 수입니다.
-- `IpadDisplay.exe --self-test-input`으로 이 PC에서 펜 입력을 넣을 수 있는지 확인할 수 있습니다 (클릭 없이 호버만 합니다).
+- `DualPad.exe --self-test-input`으로 이 PC에서 펜 입력을 넣을 수 있는지 확인할 수 있습니다 (클릭 없이 호버만 합니다).
 
 ## 기기 승인 (D1)
 
@@ -306,7 +306,7 @@ iPad 화면을 만지면 PC 마우스로 동작합니다 (캡처 중인 모니�
    같은 주소에서 거부된 뒤 30초 동안은 새 요청이 무시되고, 한 번에 최대 3개까지만 대기합니다.
 5. **설정 창 › 허용한 iPad**에서 목록을 보고 **허용 해제**할 수 있습니다. 연결 중이면 바로 끊깁니다.
 
-- iPad는 무작위 비밀 값(32바이트)을 앱 저장소에 보관하고, PC는 그 해시만 `%LOCALAPPDATA%\IpadDisplay\paired-devices.json`에 저장합니다.
+- iPad는 무작위 비밀 값(32바이트)을 앱 저장소에 보관하고, PC는 그 해시만 `%LOCALAPPDATA%\DualPad\paired-devices.json`에 저장합니다.
   Safari 탭과 홈 화면 앱은 저장소가 따로라서 각각 한 번씩 허용해야 합니다. 앱을 지웠다 다시 추가해도 다시 허용해야 합니다.
 - 승인을 끄려면 `config.json`의 `RequireApproval`을 `false`로 (권장하지 않음).
 
@@ -334,10 +334,10 @@ iPad 화면을 만지면 PC 마우스로 동작합니다 (캡처 중인 모니�
 2. iPad Safari는 기본적으로 화면을 **60Hz로만** 그립니다. iPad가 실제로 몇 Hz로 그리는지 재서 호스트에 알려 주며,
    120 fps인데 60Hz로 그리고 있으면 설정 창·트레이에 경고가 나옵니다. iPad 통계(세 손가락 탭)의 `display ... Hz`로도 볼 수 있습니다.
 3. 120Hz로 그리게 하려면 iPad **설정 › 앱 › Safari › 고급 › Feature Flags**에서 **Prefer Page Rendering Updates near 60fps**를 끄고
-   iPad Display 앱을 다시 엽니다 (메뉴 위치·이름은 iPadOS 버전에 따라 다를 수 있음).
+   DualPad 앱을 다시 엽니다 (메뉴 위치·이름은 iPadOS 버전에 따라 다를 수 있음).
 4. 120 fps는 비트레이트와 GPU 부하가 늘어납니다. 체감 차이가 없거나 끊기면 60 fps로 되돌리세요.
 
-## 설정 (`%LOCALAPPDATA%\IpadDisplay\config.json`)
+## 설정 (`%LOCALAPPDATA%\DualPad\config.json`)
 
 처음 실행 시 기본값으로 생성됩니다. 트레이 메뉴 → **설정 파일 열기**. 수정 후에는 앱을 재실행하세요.
 파일이 깨져 있으면 기본값으로 실행하고 로그에 경고를 남깁니다 (파일은 건드리지 않음).
@@ -400,8 +400,8 @@ iPad 화면을 만지면 PC 마우스로 동작합니다 (캡처 중인 모니�
 
 | 무엇 | 어디서 |
 |---|---|
-| 호스트 로그 | `%LOCALAPPDATA%\IpadDisplay\logs\host-YYYYMMDD.log` (트레이 → 로그 폴더 열기). ffmpeg 출력과 **iPad 쪽 로그도 같은 파일에 `[Client cN]`으로 기록**됩니다 (Mac 없이 iPad 오류 확인 가능) |
-| 실시간 로그 | `IpadDisplay.exe --console` |
+| 호스트 로그 | `%LOCALAPPDATA%\DualPad\logs\host-YYYYMMDD.log` (트레이 → 로그 폴더 열기). ffmpeg 출력과 **iPad 쪽 로그도 같은 파일에 `[Client cN]`으로 기록**됩니다 (Mac 없이 iPad 오류 확인 가능) |
+| 실시간 로그 | `DualPad.exe --console` |
 | 현재 상태 | PC 브라우저에서 `http://localhost:8080/api/status` (트레이 → 상태 보기). 파이프라인 상태, 사용 중인 인코더와 ffmpeg 명령줄, fps/비트레이트, 클라이언트별 전송/버림/혼잡 횟수, iPad가 보낸 통계 |
 | iPad 화면 통계 | iPad에서 **세 손가락 탭**으로 HUD 표시 (코덱, 해상도, 수신/표시 fps, Mbit/s, RTT, 디코딩·화면 갱신 대기·그리기 시간, 버린 프레임, 재연결 횟수) |
 | 트레이 앱이 아예 안 뜰 때 | `powershell -ExecutionPolicy Bypass -File .\scripts\collect-logs.ps1 [-FfmpegPath C:\ffmpeg\bin\ffmpeg.exe]` → 로그, GPU/모니터/네트워크/방화벽 정보, 인코더별 2초 캡처 테스트 결과를 바탕화면 zip으로 저장 |
@@ -431,25 +431,25 @@ iPad 화면을 만지면 PC 마우스로 동작합니다 (캡처 중인 모니�
 | 트레이가 빨간색 | ffmpeg 경로/버전. `ddagrab`이 없는 빌드면 6.1 이상 essentials/full 빌드로 교체 |
 | 화면이 안 나오고 주황색 반복 | 로그의 `not usable:` 이유 확인. `Encoder`를 `libx264`로 강제해 캡처 자체가 되는지 확인 |
 | 글자가 흐림 | 미러링 중이면 PC 해상도를 iPad에 맞춰 늘려 보여 주므로 흐립니다 → [가상 디스플레이](#확장-모니터로-쓰기-p1-가상-디스플레이) 사용. 그래도 흐리면 `Quality`를 낮추기(예: 16), `BitrateMbps` 올리기 |
-| 가상 디스플레이가 아니라 주 모니터가 나옴 | `IpadDisplay.exe --list-displays`에서 가상 모니터가 `virtual`로 표시되는지 확인. 아니면 트레이 › 캡처할 모니터에서 직접 선택 |
+| 가상 디스플레이가 아니라 주 모니터가 나옴 | `DualPad.exe --list-displays`에서 가상 모니터가 `virtual`로 표시되는지 확인. 아니면 트레이 › 캡처할 모니터에서 직접 선택 |
 | 가상 디스플레이 해상도가 안 바뀜 | 트레이 풍선/`/api/status`의 `resolutionWarning` 확인. "모드가 없습니다"면 트레이 메뉴 **iPad 해상도를 가상 모니터에 추가…** (수동 설치 드라이버라면 `vdd_settings.xml`에 추가하고 드라이버 재시작) |
 
 ## 개발
 
 ```
-src/IpadDisplay.Core/          공통 런타임 (net8.0): ffmpeg 감독, FLV 파서, 스트림 허브, 웹 서버, 인증서, 로깅
+src/DualPad.Core/          공통 런타임 (net8.0): ffmpeg 감독, FLV 파서, 스트림 허브, 웹 서버, 인증서, 로깅
   wwwroot/                     iPad 웹 클라이언트 (어셈블리에 포함됨)
-src/IpadDisplay.Host/          Windows 트레이 앱 (net8.0-windows): 트레이, 디스플레이 감시, Job Object
-tools/IpadDisplay.DevServer/   크로스플랫폼 개발 서버: 테스트 패턴(lavfi) + libx264/libx265
-tests/IpadDisplay.Tests/       xunit 단위 테스트
+src/DualPad.Host/          Windows 트레이 앱 (net8.0-windows): 트레이, 디스플레이 감시, Job Object
+tools/DualPad.DevServer/   크로스플랫폼 개발 서버: 테스트 패턴(lavfi) + libx264/libx265
+tests/DualPad.Tests/       xunit 단위 테스트
 tests/e2e/run-e2e.js           Playwright 종단 간 테스트
 installer/                     Inno Setup 스크립트, 함께 배포하는 프로그램의 라이선스·고지
 scripts/                       publish / 설치 프로그램 빌드 / 방화벽 / 오프라인 로그 수집 (PowerShell)
 ```
 
 ```bash
-dotnet build IpadDisplay.sln          # Linux/macOS에서도 Windows 트레이 앱까지 빌드됨 (EnableWindowsTargeting)
-dotnet test tests/IpadDisplay.Tests
+dotnet build DualPad.sln          # Linux/macOS에서도 Windows 트레이 앱까지 빌드됨 (EnableWindowsTargeting)
+dotnet test tests/DualPad.Tests
 ```
 
 ```bash
@@ -459,7 +459,7 @@ cd tests/e2e && npm install && npx playwright install chromium && node run-e2e.j
 Windows 없이 웹 클라이언트 작업하기 (ffmpeg 필요):
 
 ```bash
-dotnet run --project tools/IpadDisplay.DevServer -- --pattern moving --size 2752x2064 --www src/IpadDisplay.Core/wwwroot
+dotnet run --project tools/DualPad.DevServer -- --pattern moving --size 2752x2064 --www src/DualPad.Core/wwwroot
 ```
 
 `--www`를 주면 내장 파일 대신 폴더의 파일을 제공하므로 수정 후 새로고침만 하면 됩니다.
@@ -491,13 +491,13 @@ dotnet run --project tools/IpadDisplay.DevServer -- --pattern moving --size 2752
 LAN 전용입니다 (`LanOnly`로 공인 IP 접속은 차단). 화면 보기와 조작은 **PC에서 허용한 iPad만** 할 수 있습니다([기기 승인](#기기-승인-d1)).
 허용하지 않은 기기도 인증서 설치 안내 페이지(HTTP 8080)와 CA 인증서는 받을 수 있습니다.
 상태(`/api/status`)·승인 목록(`/api/pairing`)은 이 PC에서만 열리고, 상태를 바꾸는 요청(`/api/pairing/*`, `/api/restart`)은
-이 PC에서 `X-Ipad-Display: 1` 헤더를 붙인 경우만 받습니다(PC의 브라우저에 열린 웹페이지가 대신 누르지 못하도록).
+이 PC에서 `X-DualPad: 1` 헤더를 붙인 경우만 받습니다(PC의 브라우저에 열린 웹페이지가 대신 누르지 못하도록).
 공용 Wi-Fi 같은 믿을 수 없는 네트워크에서는 쓰지 않는 것이 좋습니다.
-로컬 CA의 개인 키는 `%LOCALAPPDATA%\IpadDisplay\certs\ca.pfx`에 있으며, 이 파일이 유출되면 iPad가 신뢰하는 인증서를
+로컬 CA의 개인 키는 `%LOCALAPPDATA%\DualPad\certs\ca.pfx`에 있으며, 이 파일이 유출되면 iPad가 신뢰하는 인증서를
 만들 수 있으므로 공유하지 마세요 (진단 zip에는 포함되지 않습니다). iPad에서 CA를 지우려면 설정 › 일반 › VPN 및 기기 관리에서 프로파일을 삭제하세요.
 
 인터넷으로 나가는 통신은 **새 버전 확인** 하나뿐입니다: 하루 한 번 `api.github.com`에 최신 릴리스를 묻고(PC 정보는 보내지 않음,
 GitHub에는 IP 주소가 보임), 새 버전이 있으면 알리기만 합니다. 설치 프로그램의 "새 버전 자동 확인", 설정 창 또는 `CheckForUpdates`로 끌 수 있습니다
-(설치 프로그램의 선택은 `HKLM\SOFTWARE\IpadDisplay`의 `CheckForUpdates`/`CheckForUpdatesSetAt`에 기록되고, 앱이 사용자 설정에 한 번 옮깁니다).
+(설치 프로그램의 선택은 `HKLM\SOFTWARE\DualPad`의 `CheckForUpdates`/`CheckForUpdatesSetAt`에 기록되고, 앱이 사용자 설정에 한 번 옮깁니다).
 전체 내용은 [개인정보 처리 방침](../PRIVACY.md).
 보안 문제는 공개 이슈 대신 [SECURITY.md](../SECURITY.md)의 방법으로 알려 주세요.

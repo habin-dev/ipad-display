@@ -1,4 +1,4 @@
-﻿iPad Display - privacy and what gets installed
+﻿DualPad - privacy and what gets installed
 ==============================================
 
 [What is exchanged]
@@ -14,17 +14,17 @@
 - Untick it and the app never makes this request. It can be changed later in the settings window.
 
 [What the installer changes]
-- Program files: C:\Program Files\iPad Display (app, ffmpeg, licenses)
+- Program files: C:\Program Files\DualPad (app, ffmpeg, licenses)
 - Virtual display driver (optional; Virtual Display Driver, signed by SignPath Foundation):
   adds a virtual monitor device and a settings file in C:\VirtualDisplayDriver.
   Only while the driver is being installed, its signing certificate is added to "Trusted Publishers"
   so Windows installs it without a prompt; it is removed again right after.
-- Windows Firewall: a rule that allows incoming connections to the iPad Display app, so the iPad can connect
-- Settings and logs: %LOCALAPPDATA%\IpadDisplay, %ProgramData%\IpadDisplay
+- Windows Firewall: a rule that allows incoming connections to the DualPad app, so the iPad can connect
+- Settings and logs: %LOCALAPPDATA%\DualPad, %ProgramData%\DualPad
 - "Start with Windows" is only registered if you turn it on in the settings window.
 
 [Uninstalling]
-Settings > Apps > Installed apps > iPad Display > Uninstall removes all of the above
+Settings > Apps > Installed apps > DualPad > Uninstall removes all of the above
 (you are asked whether to delete the settings and the list of allowed iPads).
 
-Full text: https://github.com/habin-dev/ipad-display/blob/main/PRIVACY.md
+Full text: https://github.com/habin-dev/dualpad/blob/main/PRIVACY.md

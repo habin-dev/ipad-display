@@ -5,7 +5,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <TreatWarningsAsErrors>false</TreatWarningsAsErrors>
     <Version>0.1.0</Version>
-    <Product>iPad Display</Product>
+    <Product>DualPad</Product>
     <!-- Lets the Windows tray app build on Linux/macOS CI too. -->
     <EnableWindowsTargeting>true</EnableWindowsTargeting>
     <InvariantGlobalization>false</InvariantGlobalization>

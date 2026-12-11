@@ -1,5 +1,5 @@
 {
-  "name": "ipad-display-e2e",
+  "name": "dualpad-e2e",
   "private": true,
   "description": "End-to-end test: DevServer + headless Chromium WebCodecs",
   "scripts": { "test": "node run-e2e.js" },

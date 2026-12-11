@@ -1,11 +1,11 @@
-# Collects iPad Display logs into a zip on the Desktop even if the tray app does not start.
+# Collects DualPad logs into a zip on the Desktop even if the tray app does not start.
 # (When the tray app runs, prefer its menu item "진단 정보 저장".)
 # Usage: powershell -ExecutionPolicy Bypass -File .\scripts\collect-logs.ps1 [-FfmpegPath C:\ffmpeg\bin\ffmpeg.exe]
 param([string]$FfmpegPath = '')
 $ErrorActionPreference = 'Continue'
-$data = Join-Path $env:LOCALAPPDATA 'IpadDisplay'
+$data = Join-Path $env:LOCALAPPDATA 'DualPad'
 $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
-$tmp = Join-Path $env:TEMP "ipad-display-diag-$stamp"
+$tmp = Join-Path $env:TEMP "dualpad-diag-$stamp"
 New-Item -ItemType Directory -Force -Path $tmp | Out-Null
 
 if (Test-Path "$data\logs") { Copy-Item "$data\logs" "$tmp\logs" -Recurse }
@@ -18,7 +18,7 @@ $info += "gpus:"; Get-CimInstance Win32_VideoController | ForEach-Object { $info
 $info += "monitors:"; Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.Screen]::AllScreens | ForEach-Object { $info += "  $($_.DeviceName) $($_.Bounds) primary=$($_.Primary)" }
 $info += "network:"; Get-NetIPAddress -AddressFamily IPv4 | ForEach-Object { $info += "  $($_.IPAddress)  $($_.InterfaceAlias)" }
 $info += "profiles:"; Get-NetConnectionProfile | ForEach-Object { $info += "  $($_.InterfaceAlias): $($_.NetworkCategory)" }
-$info += "firewall rules:"; Get-NetFirewallRule -DisplayName 'iPad Display*' -ErrorAction SilentlyContinue | ForEach-Object { $info += "  $($_.DisplayName) enabled=$($_.Enabled) profile=$($_.Profile)" }
+$info += "firewall rules:"; Get-NetFirewallRule -DisplayName 'DualPad*' -ErrorAction SilentlyContinue | ForEach-Object { $info += "  $($_.DisplayName) enabled=$($_.Enabled) profile=$($_.Profile)" }
 $info += "listening:"; Get-NetTCPConnection -State Listen -LocalPort 8080,8443 -ErrorAction SilentlyContinue | ForEach-Object { $info += "  $($_.LocalAddress):$($_.LocalPort) pid $($_.OwningProcess)" }
 $info | Out-File -Encoding utf8 "$tmp\system.txt"
 
@@ -34,7 +34,7 @@ if ($FfmpegPath -and (Test-Path $FfmpegPath)) {
   }
 }
 
-$zip = Join-Path ([Environment]::GetFolderPath('Desktop')) "ipad-display-diag-$stamp.zip"
+$zip = Join-Path ([Environment]::GetFolderPath('Desktop')) "dualpad-diag-$stamp.zip"
 Compress-Archive -Path "$tmp\*" -DestinationPath $zip -Force
 Remove-Item $tmp -Recurse -Force
 Write-Host "Saved: $zip"

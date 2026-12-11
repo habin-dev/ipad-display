@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DualPad 설정</title>
+<link rel="apple-touch-icon" href="/icon-180.png">
+<style>
+  :root { color-scheme: light dark; --bg: #f5f5f7; --card: #fff; --fg: #1d1d1f; --muted: #6e6e73; --accent: #0071e3; --ok: #1a7f37; --bad: #c62828; }
+  @media (prefers-color-scheme: dark) { :root { --bg: #000; --card: #1c1c1e; --fg: #f5f5f7; --muted: #98989d; --accent: #2997ff; --ok: #3fb950; --bad: #ff6b6b; } }
+  body { margin: 0; background: var(--bg); color: var(--fg); font: 17px/1.5 -apple-system, system-ui, sans-serif; }
+  main { max-width: 760px; margin: 0 auto; padding: 24px 16px 64px; }
+  h1 { font-size: 28px; margin: 8px 0 4px; }
+  .sub { color: var(--muted); margin: 0 0 20px; }
+  .card { background: var(--card); border-radius: 14px; padding: 18px 20px; margin: 14px 0; }
+  .card h2 { font-size: 19px; margin: 0 0 8px; }
+  .step { display: inline-block; min-width: 26px; height: 26px; border-radius: 13px; background: var(--accent); color: #fff; text-align: center; font-size: 15px; line-height: 26px; margin-right: 8px; }
+  .btn { display: inline-block; background: var(--accent); color: #fff; text-decoration: none; padding: 10px 18px; border-radius: 10px; font-weight: 600; margin: 6px 6px 0 0; border: 0; font-size: 17px; }
+  .path { font-weight: 600; }
+  code, .mono { font: 14px ui-monospace, Menlo, monospace; word-break: break-all; }
+  .muted { color: var(--muted); font-size: 15px; }
+  #check.ok { color: var(--ok); font-weight: 600; } #check.bad { color: var(--bad); font-weight: 600; }
+  ol { padding-left: 22px; margin: 6px 0; } li { margin: 4px 0; }
+  .hidden { display: none; }
+  .btn.small { padding: 6px 12px; font-size: 15px; } .btn.ghost { background: transparent; color: var(--accent); border: 1px solid var(--accent); }
+  .btn.big { padding: 14px 26px; font-size: 19px; }
+  .card.warn { border: 2px solid var(--bad); } .card.done { border: 2px solid var(--ok); }
+  .step-card.current { box-shadow: 0 0 0 2px var(--accent); }
+  .step-card.ok { opacity: .55; } .step-card.ok .step { background: var(--ok); } .step-card.ok .step { font-size: 0; } .step-card.ok .step::after { content: '✓'; font-size: 15px; }
+  .checkline { margin: 18px 4px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>DualPad 설정</h1>
+  <p class="sub">iPad를 PC의 보조 모니터로 쓰기 위한 1회 설정입니다. 각 단계는 끝나면 자동으로 확인됩니다.</p>
+
+  <div class="card warn hidden" id="not-safari">
+    <h2>Safari에서 열어 주세요</h2>
+    <p>인증서 설치와 홈 화면 앱은 Safari에서만 됩니다. 아래 주소를 복사해 Safari에 붙여 넣으세요.</p>
+    <p><span class="mono" id="this-url"></span> <button class="btn small" id="copy-url" type="button">복사</button></p>
+  </div>
+
+  <div class="card warn hidden" id="not-ipad">
+    <h2>이 페이지는 iPad에서 여세요</h2>
+    <p>PC의 트레이 아이콘 → <b>iPad 연결하기</b>를 누르면 나오는 QR 코드를 iPad 카메라로 찍으면 바로 열립니다.</p>
+  </div>
+
+  <div class="card done hidden" id="all-done">
+    <h2>✓ 인증서 설치 완료</h2>
+    <p>이제 디스플레이를 열고 홈 화면에 추가하세요.</p>
+    <a class="btn big" id="open-top" href="#">디스플레이 열기</a>
+  </div>
+
+  <div class="card step-card" id="s1">
+    <h2><span class="step">1</span>인증서 다운로드</h2>
+    <p>화면 전송은 보안 연결(HTTPS)에서만 동작해서, 이 PC가 만든 인증서를 iPad에 한 번 설치합니다.</p>
+    <a class="btn" id="dl" href="/ca.crt">인증서 다운로드</a>
+    <p class="muted">"구성 프로파일을 다운로드하려고 합니다" → <b>허용</b> → <b>닫기</b></p>
+  </div>
+
+  <div class="card step-card" id="s2">
+    <h2><span class="step">2</span>설정 앱에서 설치</h2>
+    <ol>
+      <li><span class="path">설정</span> 앱을 열면 맨 위에 <span class="path">프로파일이 다운로드됨</span>이 보입니다<br>
+        <span class="muted">(안 보이면 <span class="path">설정 › 일반 › VPN 및 기기 관리</span>)</span></li>
+      <li><span class="path">DualPad Local CA</span> (0.1 버전에서 만든 PC는 <span class="path">iPad Display Local CA</span>) → 오른쪽 위 <b>설치</b> → 암호 입력 → <b>설치</b> → <b>완료</b></li>
+    </ol>
+  </div>
+
+  <div class="card step-card" id="s3">
+    <h2><span class="step">3</span>인증서 신뢰 켜기 <span class="muted">(가장 많이 빠뜨리는 단계)</span></h2>
+    <ol>
+      <li><span class="path">설정 › 일반 › 정보</span> → 맨 아래 <span class="path">인증서 신뢰 설정</span></li>
+      <li><span class="path">DualPad Local CA</span> 스위치를 <b>켜기</b> → <b>계속</b></li>
+      <li>이 페이지(Safari)로 돌아오면 자동으로 확인합니다.</li>
+    </ol>
+  </div>
+
+  <div class="card step-card" id="s4">
+    <h2><span class="step">4</span>디스플레이 열고 홈 화면에 추가</h2>
+    <a class="btn" id="open" href="#">디스플레이 열기</a>
+    <ol>
+      <li>열린 화면에서 Safari의 <b>공유</b> 버튼(□↑) → <b>홈 화면에 추가</b> → <b>추가</b></li>
+      <li>홈 화면의 <b>DualPad</b> 아이콘으로 엽니다. 처음 한 번은 PC에 뜨는 창에서 <b>허용</b>을 누르세요.</li>
+    </ol>
+  </div>
+
+  <p class="checkline"><span id="check">확인 중…</span> <button class="btn small ghost" id="check-btn" type="button">다시 확인</button></p>
+
+  <div class="card">
+    <h2>참고</h2>
+    <p class="muted">주소: <span class="mono" id="url"></span></p>
+    <p class="muted">CA 지문(SHA-256): <span class="mono" id="fp">…</span></p>
+    <p class="muted">이 PC의 주소: <span class="mono" id="addrs">…</span></p>
+    <p class="muted">USB-C 이더넷 어댑터로 PC와 직접 연결하면 보통 169.254.x.x 주소가 됩니다. 주소가 바뀌어도 인증서는 자동으로 갱신되며 iPad에 다시 설치할 필요는 없습니다.</p>
+  </div>
+</main>
+<script src="/setup.js?v=__BUILD_ID__"></script>
+</body>
+</html>
