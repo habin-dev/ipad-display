@@ -45,7 +45,7 @@ public static class DiagnosticsBundle
         sb.AppendLine($"ca fingerprint (sha256): {rt.Certificates.CaFingerprintSha256}");
         sb.AppendLine($"server certificate names: {string.Join(", ", rt.Certificates.ServerNames)}");
         sb.AppendLine("network:");
-        foreach (var a in NetworkInfo.LocalIPv4()) sb.AppendLine($"  {a.Address}  {a.InterfaceName} ({a.InterfaceType})");
+        foreach (var a in NetworkInfo.LocalIPv4()) sb.AppendLine($"  {a.Address}  {a.InterfaceName} ({a.InterfaceType}, {a.Description}){(a.HasGateway ? " gateway" : "")} rank {NetworkInfo.Rank(a)}");
         sb.AppendLine("encoder probes:");
         foreach (var r in rt.Selector.Results) sb.AppendLine($"  {(r.Ok ? "OK  " : "FAIL")} {r.ProfileId} ({r.Took.TotalMilliseconds:0} ms) {r.Message.Replace("\n", " | ")}");
         if (extra != null)

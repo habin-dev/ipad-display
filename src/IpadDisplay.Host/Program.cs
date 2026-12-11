@@ -180,7 +180,8 @@ internal static class Program
         ApplicationConfiguration.Initialize();
         var addrs = new[]
         {
-            new NetworkInfo.LocalAddress(System.Net.IPAddress.Parse("192.168.0.10"), "Wi-Fi", "Wireless80211"),
+            new NetworkInfo.LocalAddress(System.Net.IPAddress.Parse("192.168.0.10"), "Wi-Fi", "Wireless80211", "Intel Wi-Fi 6E AX211", true),
+            new NetworkInfo.LocalAddress(System.Net.IPAddress.Parse("172.20.48.1"), "vEthernet (WSL)", "Ethernet", "Hyper-V Virtual Ethernet Adapter"),
             new NetworkInfo.LocalAddress(System.Net.IPAddress.Parse("169.254.10.20"), "이더넷 2", "Ethernet"),
         };
         using var form = new ConnectForm(8080, addrs, () => (SetupProgress.Step.SetupPageOpened, "192.168.0.23"), () => 0, () => 0);
