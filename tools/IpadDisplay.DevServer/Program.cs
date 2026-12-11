@@ -17,6 +17,8 @@ if (Arg("--idle") is { } idle) options.IdleStopSeconds = int.Parse(idle);
 // Virtual display auto attach/detach only when asked for (keeps the other dev/e2e scenarios deterministic).
 options.ManageVirtualDisplay = Arg("--virtual-off") != null;
 if (Arg("--virtual-off") is { } off) options.VirtualDisplayOffDelaySeconds = int.Parse(off);
+// Device approval is off for the dev server unless --pairing is given (approve via POST /api/pairing/approve?id=).
+options.RequireApproval = args.Contains("--pairing");
 options.StartWithWindows = false;
 options.Normalize();
 

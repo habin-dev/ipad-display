@@ -30,11 +30,14 @@ public sealed class WebServer : IAsyncDisposable
     private readonly Action<JsonElement?>? _clientScreen;
     private readonly Input.InputRouter? _input;
     private readonly Input.PenRouter? _pen;
+    private readonly Security.DevicePairing? _pairing;
     private WebApplication? _app;
 
     public WebServer(HostOptions options, CertificateManager certs, StreamHub hub, EmbeddedAssets assets, ILoggerFactory loggers,
-        Func<object> status, Action<string> restart, Action<JsonElement?>? clientScreen = null, Input.InputRouter? input = null, Input.PenRouter? pen = null)
+        Func<object> status, Action<string> restart, Action<JsonElement?>? clientScreen = null, Input.InputRouter? input = null, Input.PenRouter? pen = null,
+        Security.DevicePairing? pairing = null)
     {
+        _pairing = pairing;
         _options = options;
         _certs = certs;
         _hub = hub;
@@ -72,7 +75,7 @@ public sealed class WebServer : IAsyncDisposable
         builder.Services.AddSingleton<Microsoft.Extensions.Hosting.IHostLifetime, OwnerControlledLifetime>();
 
         var app = builder.Build();
-        var ws = new WebSocketHandler(_hub, _options, _assets.BuildId, _loggers, _clientScreen, _input, _pen);
+        var ws = new WebSocketHandler(_hub, _options, _assets.BuildId, _loggers, _clientScreen, _input, _pen, _pairing);
 
         app.Use(async (ctx, next) =>
         {
@@ -139,10 +142,32 @@ public sealed class WebServer : IAsyncDisposable
                     });
                     return;
                 case "/api/status":
+                    // Lists connected iPads and approved devices: this PC only.
+                    if (!NetworkInfo.IsLoopback(ctx.Connection.RemoteIpAddress)) { ctx.Response.StatusCode = 403; return; }
                     await WriteJson(ctx, _status());
                     return;
+                case "/api/pairing":
+                    if (!NetworkInfo.IsLoopback(ctx.Connection.RemoteIpAddress) || _pairing == null) { ctx.Response.StatusCode = 403; return; }
+                    await WriteJson(ctx, PairingState());
+                    return;
+                case "/api/pairing/approve":
+                case "/api/pairing/deny":
+                case "/api/pairing/revoke":
+                {
+                    if (method != "POST" || !IsLocalCommand(ctx) || _pairing == null) { ctx.Response.StatusCode = 403; return; }
+                    var dev = ctx.Request.Query["id"].ToString();
+                    var ok = path switch
+                    {
+                        "/api/pairing/approve" => _pairing.Approve(dev),
+                        "/api/pairing/deny" => _pairing.Deny(dev),
+                        _ => _pairing.Revoke(dev),
+                    };
+                    ctx.Response.StatusCode = ok ? 200 : 404;
+                    await WriteJson(ctx, new { ok });
+                    return;
+                }
                 case "/api/restart":
-                    if (method != "POST" || !NetworkInfo.IsLoopback(ctx.Connection.RemoteIpAddress)) { ctx.Response.StatusCode = 403; return; }
+                    if (method != "POST" || !IsLocalCommand(ctx)) { ctx.Response.StatusCode = 403; return; }
                     _restart("HTTP /api/restart");
                     await WriteJson(ctx, new { ok = true });
                     return;
@@ -171,6 +196,22 @@ public sealed class WebServer : IAsyncDisposable
         _app = app;
         _log.LogInformation("Listening on http://*:{Http} (setup) and https://*:{Https} (display)", _options.HttpPort, _options.HttpsPort);
     }
+
+    /// <summary>
+    /// Commands that change state: loopback only, and with a custom header so a web page open in a browser on this
+    /// PC cannot trigger them (a cross-site request with a custom header needs a CORS preflight, which we never allow).
+    /// </summary>
+    private static bool IsLocalCommand(HttpContext ctx) =>
+        NetworkInfo.IsLoopback(ctx.Connection.RemoteIpAddress)
+        && ctx.Request.Headers["X-Ipad-Display"] == "1"
+        && string.IsNullOrEmpty(ctx.Request.Headers.Origin);
+
+    private object PairingState() => new
+    {
+        required = _pairing!.Required,
+        pending = _pairing.Pending.Select(p => new { id = p.DeviceId, name = p.Name, address = p.Address, code = p.DisplayCode, expiresAt = p.ExpiresAt }),
+        devices = _pairing.Devices.Select(d => new { id = d.Id, name = d.Name, approvedAt = d.ApprovedAt, lastSeenAt = d.LastSeenAt, lastAddress = d.LastAddress }),
+    };
 
     private async Task ServeAsset(HttpContext ctx, string path)
     {

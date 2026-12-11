@@ -130,7 +130,7 @@ async function main() {
 
   await step('restart on request (e.g. display change)', async () => {
     const before = await stats(page);
-    const r = await fetch(`http://127.0.0.1:${HTTP}/api/restart`, { method: 'POST' });
+    const r = await fetch(`http://127.0.0.1:${HTTP}/api/restart`, { method: 'POST', headers: { 'X-Ipad-Display': '1' } });
     if (!r.ok) throw new Error('restart endpoint ' + r.status);
     await waitFor('new generation', async () => { const s = await stats(page); return s.gen > before.gen && s.decoded > before.decoded + 20; }, 20000);
   });
@@ -149,7 +149,7 @@ async function main() {
     if ((await stats(page)).reconnects !== before.reconnects) throw new Error('client reconnected while locked');
     fs.unlinkSync(lockFile);                              // "unlock": the Windows host gets a SessionUnlock event
     const t0 = Date.now();
-    await fetch(`http://127.0.0.1:${HTTP}/api/restart`, { method: 'POST' });
+    await fetch(`http://127.0.0.1:${HTTP}/api/restart`, { method: 'POST', headers: { 'X-Ipad-Display': '1' } });
     await waitFor('streaming again', async () => { const s = await stats(page); return s.gen > before.gen && s.decoded > before.decoded + 10; }, 10000);
     const after = await stats(page);
     console.log(`        (picture back ${Date.now() - t0} ms after unlock; codec ${before.codec} -> ${after.codec})`);
@@ -363,6 +363,49 @@ async function main() {
     if (!/\[Client c\d+\] .*config gen=/.test(logs)) throw new Error('no client config line (WebSocket log path) in host log');
     if (!/\[Client c\d+\] stats .*"drawMs":/.test(logs)) throw new Error('client stats in host log lack render timing');
     if (!/display refresh ~\d+ Hz/.test(logs)) throw new Error('client did not report its display refresh rate');
+  });
+
+  // D1: device approval. A new iPad gets nothing (no video, no virtual display) until it is allowed on the PC.
+  await stopServer();
+  startServer(['--pairing', '--fake-displays', '--virtual-off', '1']);
+  await waitFor('server up (pairing)', async () => (await fetch(`http://127.0.0.1:${HTTP}/api/ping`)).ok);
+  const pairing = async () => (await fetch(`http://127.0.0.1:${HTTP}/api/pairing`)).json();
+  const pairCmd = (what, id, headers = { 'X-Ipad-Display': '1' }) =>
+    fetch(`http://127.0.0.1:${HTTP}/api/pairing/${what}?id=${id}`, { method: 'POST', headers });
+  const statusText = p => p.evaluate(() => document.getElementById('status-title').textContent + ' | ' + document.getElementById('status-code').textContent);
+
+  await step('device approval: unknown iPad waits, approve streams, remembered, revoke and deny', async () => {
+    const ctx7 = await browser.newContext({ ignoreHTTPSErrors: true, viewport: { width: 1024, height: 768 }, deviceScaleFactor: 2, hasTouch: true });
+    const p7 = await ctx7.newPage();
+    await p7.goto(base + '/');
+    const req = await waitFor('pending request', async () => { const s = await pairing(); return s.pending.length === 1 && s.pending[0]; });
+    await waitFor('code on the iPad', async () => (await statusText(p7)).endsWith(req.code));
+    if (!/^\d{3} \d{3}$/.test(req.code)) throw new Error('bad code ' + req.code);
+    await new Promise(r => setTimeout(r, 1500));
+    if ((await stats(p7)).decoded !== 0) throw new Error('video reached an unapproved iPad');
+    if ((await status()).display.virtualAttached) throw new Error('virtual display attached for an unapproved iPad');
+    if ((await pairCmd('approve', req.id, {})).status !== 403) throw new Error('approve without the local header was accepted');
+
+    if (!(await pairCmd('approve', req.id)).ok) throw new Error('approve failed');
+    await waitFor('decoded after approval', async () => (await stats(p7)).decoded >= 10);
+    const s1 = await pairing();
+    if (s1.devices.length !== 1 || s1.pending.length !== 0) throw new Error('device not stored: ' + JSON.stringify(s1));
+
+    await p7.reload();                                        // remembered: no new request
+    await waitFor('decoded after reload', async () => { const s = await stats(p7); return s && s.decoded >= 10; });
+    if ((await pairing()).pending.length !== 0) throw new Error('approved iPad was asked again');
+
+    if (!(await pairCmd('revoke', req.id)).ok) throw new Error('revoke failed');
+    await waitFor('revoked message', async () => (await statusText(p7)).includes('해제'));
+    await new Promise(r => setTimeout(r, 1500));
+    if ((await pairing()).pending.length !== 0) throw new Error('client retried on its own after revoke');
+
+    await p7.touchscreen.tap(500, 400);                       // tap = ask again
+    const req2 = await waitFor('second request', async () => { const s = await pairing(); return s.pending.length === 1 && s.pending[0]; });
+    if (!(await pairCmd('deny', req2.id)).ok) throw new Error('deny failed');
+    await waitFor('denied message', async () => (await statusText(p7)).includes('거부'));
+    if ((await stats(p7)).hasPicture) throw new Error('picture still shown after deny');
+    await ctx7.close();
   });
 
   await browser.close();

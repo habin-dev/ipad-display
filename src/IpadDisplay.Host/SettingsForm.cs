@@ -1,6 +1,7 @@
 using System.Drawing;
 using IpadDisplay.Core.Capture;
 using IpadDisplay.Core.Config;
+using IpadDisplay.Core.Security;
 
 namespace IpadDisplay.Host;
 
@@ -17,6 +18,14 @@ internal sealed class SettingsForm : Form
     private readonly Func<IReadOnlyList<DisplayOutput>> _displays;
     private readonly Func<string> _status;
     private readonly Action<SettingsApplied> _applied;
+    private readonly Func<IReadOnlyList<PairedDevice>>? _devices;
+    private readonly Func<string, bool>? _revoke;
+    private readonly ListView _deviceList = new()
+    {
+        View = View.Details, FullRowSelect = true, HeaderStyle = ColumnHeaderStyle.Nonclickable, MultiSelect = false,
+        Width = 520, Height = 96, Margin = new Padding(3, 3, 3, 3),
+    };
+    private readonly Button _revokeButton = new() { Text = "허용 해제", AutoSize = true, Enabled = false, Margin = new Padding(3, 3, 3, 3) };
 
     private readonly ComboBox _preset = Combo();
     private readonly NumericUpDown _quality = Number(10, 35);
@@ -45,8 +54,11 @@ internal sealed class SettingsForm : Form
     private static readonly (string Key, string Text)[] CodecItems = { ("auto", "자동 (HEVC 우선)"), ("hevc", "HEVC"), ("h264", "H.264") };
     private readonly List<string> _displayKeys = new();
 
-    public SettingsForm(HostOptions options, Func<IReadOnlyList<DisplayOutput>> displays, Func<string> status, Action<SettingsApplied> applied)
+    public SettingsForm(HostOptions options, Func<IReadOnlyList<DisplayOutput>> displays, Func<string> status, Action<SettingsApplied> applied,
+        Func<IReadOnlyList<PairedDevice>>? devices = null, Func<string, bool>? revoke = null)
     {
+        _devices = devices;
+        _revoke = revoke;
         _options = options;
         _displays = displays;
         _status = status;
@@ -82,6 +94,21 @@ internal sealed class SettingsForm : Form
             Row("iPad가 끊긴 뒤 끄기까지 (초)", _offDelay),
             Full(_autoRes)));
         root.Controls.Add(Group("입력", Full(_input), Full(_pen)));
+        if (devices != null)
+        {
+            _deviceList.Columns.Add("iPad", 200);
+            _deviceList.Columns.Add("허용한 날", 130);
+            _deviceList.Columns.Add("마지막 연결", 170);
+            _deviceList.SelectedIndexChanged += (_, _) => _revokeButton.Enabled = _deviceList.SelectedItems.Count == 1;
+            _revokeButton.Click += (_, _) => RevokeSelected();
+            var hint = new Label
+            {
+                Text = "처음 연결하는 iPad는 이 PC에서 허용해야 화면을 보거나 조작할 수 있습니다.",
+                AutoSize = true, ForeColor = SystemColors.GrayText, Margin = new Padding(3, 3, 3, 3),
+            };
+            root.Controls.Add(Group("허용한 iPad", Full(hint), Full(_deviceList), Full(_revokeButton)));
+            LoadDevices();
+        }
         root.Controls.Add(Group("시작", Full(_startup)));
         root.Controls.Add(_statusLabel);
 
@@ -175,6 +202,32 @@ internal sealed class SettingsForm : Form
         var after = (o.EffectiveQuality, o.EffectiveBitrateMbps, o.FrameRate, o.Codec, o.Display);
         _applied(new SettingsApplied(before != after, before.FrameRate != after.FrameRate, startupBefore != o.StartWithWindows));
         _statusLabel.Text = "적용했습니다. " + _status();
+    }
+
+    private void LoadDevices()
+    {
+        if (_devices == null) return;
+        _deviceList.Items.Clear();
+        IReadOnlyList<PairedDevice> list;
+        try { list = _devices(); } catch { list = Array.Empty<PairedDevice>(); }
+        foreach (var d in list)
+        {
+            var item = new ListViewItem(new[] { d.Name, d.ApprovedAt.ToString("yyyy-MM-dd"), d.LastSeenAt.ToString("yyyy-MM-dd HH:mm") }) { Tag = d.Id };
+            _deviceList.Items.Add(item);
+        }
+        if (list.Count == 0) _deviceList.Items.Add(new ListViewItem(new[] { "(아직 없음)", "", "" }) { ForeColor = SystemColors.GrayText });
+        _revokeButton.Enabled = false;
+    }
+
+    private void RevokeSelected()
+    {
+        if (_deviceList.SelectedItems.Count != 1 || _deviceList.SelectedItems[0].Tag is not string id) return;
+        var name = _deviceList.SelectedItems[0].Text;
+        var answer = MessageBox.Show(this, $"{name}의 연결 허용을 해제할까요?\n\n연결되어 있으면 바로 끊기고, 다시 쓰려면 PC에서 다시 허용해야 합니다.",
+            "iPad Display", MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2);
+        if (answer != DialogResult.Yes) return;
+        _revoke?.Invoke(id);
+        LoadDevices();
     }
 
     protected override void OnFormClosed(FormClosedEventArgs e)

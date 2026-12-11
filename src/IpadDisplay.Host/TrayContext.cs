@@ -24,6 +24,8 @@ internal sealed class TrayContext : ApplicationContext
     private DisplayWatcher? _watcher;
     private string _lastProblemShown = "";
 
+    private readonly Dictionary<string, PairingForm> _pairingForms = new();
+    private SynchronizationContext? _ui;
     private readonly bool _quietStart;
     private readonly string? _dataDirArg;
 
@@ -92,6 +94,9 @@ internal sealed class TrayContext : ApplicationContext
     {
         try
         {
+            _ui = SynchronizationContext.Current;
+            _rt.Pairing.RequestStarted += r => _ui?.Post(_ => ShowPairing(r), null);
+            _rt.Pairing.RequestEnded += (r, _) => _ui?.Post(_ => ClosePairing(r.DeviceId), null);
             await _rt.StartAsync();
             _watcher = new DisplayWatcher(_rt);
             // Auto-started at sign-in: stay silent; the iPad app turns the monitor on when opened.
@@ -153,7 +158,8 @@ internal sealed class TrayContext : ApplicationContext
             _settings.Activate();
             return;
         }
-        _settings = new SettingsForm(_rt.Options, () => _rt.Displays.Refresh(), StatusLine, OnSettingsApplied);
+        _settings = new SettingsForm(_rt.Options, () => _rt.Displays.Refresh(), StatusLine, OnSettingsApplied,
+            () => _rt.Pairing.Devices, id => _rt.Pairing.Revoke(id));
         _settings.FormClosed += (_, _) => _settings = null;
         _settings.Show();
         _settings.Activate();
@@ -320,6 +326,24 @@ internal sealed class TrayContext : ApplicationContext
     {
         try { Process.Start(new ProcessStartInfo(path) { UseShellExecute = true }); }
         catch (Exception ex) { _log.LogWarning("Could not open {Path}: {Message}", path, ex.Message); }
+    }
+
+    /// <summary>D1: an unknown iPad asks to connect. Shows the code to compare with the iPad's screen.</summary>
+    private void ShowPairing(Core.Security.PairingRequest r)
+    {
+        if (_pairingForms.ContainsKey(r.DeviceId)) return;
+        var form = new PairingForm(r, id => _rt.Pairing.Approve(id), id => _rt.Pairing.Deny(id));
+        form.FormClosed += (_, _) => _pairingForms.Remove(r.DeviceId);
+        _pairingForms[r.DeviceId] = form;
+        form.Show();
+        _icon.ShowBalloonTip(5000, "새 iPad 연결 요청", $"코드 {r.DisplayCode} — 화면의 창에서 허용하거나 거부하세요.", ToolTipIcon.Info);
+    }
+
+    private void ClosePairing(string deviceId)
+    {
+        if (!_pairingForms.TryGetValue(deviceId, out var form)) return;
+        form.Decided = true;
+        form.Close();
     }
 
     protected override void ExitThreadCore()
