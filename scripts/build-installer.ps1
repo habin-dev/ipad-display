@@ -94,11 +94,10 @@ $notices += "`r`nBundled versions: $ffVersion; Virtual Display Driver $vddVersio
 Set-Content "$stage\licenses\THIRD-PARTY-NOTICES.txt" $notices -Encoding utf8
 
 # 5. Inno Setup.
-$iscc = (Get-Command iscc.exe -ErrorAction SilentlyContinue).Source
-if (-not $iscc) {
-    $iscc = @("${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe", "$env:ProgramFiles\Inno Setup 6\ISCC.exe", "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe") |
-        Where-Object { Test-Path $_ } | Select-Object -First 1
-}
+# Prefer the real install folder: a Chocolatey shim on PATH has no Languages folder next to it.
+$iscc = @("${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe", "$env:ProgramFiles\Inno Setup 6\ISCC.exe", "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe") |
+    Where-Object { Test-Path $_ } | Select-Object -First 1
+if (-not $iscc) { $iscc = (Get-Command iscc.exe -ErrorAction SilentlyContinue).Source }
 if (-not $iscc) { throw 'Inno Setup 6 (ISCC.exe) not found: install it from https://jrsoftware.org/isdl.php or "choco install innosetup"' }
 $korean = Join-Path (Split-Path $iscc) 'Languages\Korean.isl'
 if (-not (Test-Path $korean)) { throw "Inno Setup 6.3 or newer is needed (it includes Korean): $iscc" }
