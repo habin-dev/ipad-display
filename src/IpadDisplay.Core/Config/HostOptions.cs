@@ -120,6 +120,9 @@ public sealed class HostOptions
     /// <summary>A new iPad must be allowed on the PC (popup with a matching code) before it can view or control it.</summary>
     public bool RequireApproval { get; set; } = true;
 
+    /// <summary>Once a day, ask GitHub whether a newer release exists and offer it in the tray (nothing is installed automatically).</summary>
+    public bool CheckForUpdates { get; set; } = true;
+
     /// <summary>Minimum log level: Trace, Debug, Information, Warning, Error.</summary>
     public string LogLevel { get; set; } = "Information";
 

@@ -20,6 +20,11 @@ internal sealed class TrayContext : ApplicationContext
     private readonly ToolStripMenuItem _inputItem;
     private string? _lastResolutionWarningShown;
     private readonly ToolStripMenuItem _addResolutionItem;
+    private readonly ToolStripMenuItem _updateItem;
+    private readonly UpdateChecker _updates;
+    private System.Windows.Forms.Timer? _updateTimer;
+    private string? _updateBalloonShownFor;
+    private bool _balloonIsUpdate;
     private bool _offeringResolution;
     private readonly System.Windows.Forms.Timer _timer;
     private readonly Dictionary<Color, Icon> _icons = new();
@@ -41,6 +46,8 @@ internal sealed class TrayContext : ApplicationContext
         var menu = new ContextMenuStrip();
         _statusItem = new ToolStripMenuItem("시작 중…") { Enabled = false };
         menu.Items.Add(_statusItem);
+        _updateItem = new ToolStripMenuItem("", null, (_, _) => OpenUpdate()) { Visible = false, Font = new Font(menu.Font, FontStyle.Bold) };
+        menu.Items.Add(_updateItem);
         menu.Items.Add(new ToolStripSeparator());
         var settingsItem = new ToolStripMenuItem("설정…", null, (_, _) => ShowSettings()) { Font = new Font(menu.Font, FontStyle.Bold) };
         menu.Items.Add(settingsItem);
@@ -70,6 +77,9 @@ internal sealed class TrayContext : ApplicationContext
         menu.Items.Add("진단 정보 저장 (바탕화면에 zip)", null, (_, _) => SaveDiagnostics());
         menu.Items.Add("설정 파일 직접 열기 (고급, 변경 후 재실행)", null, (_, _) => OpenPath(rt.Paths.ConfigFile));
         menu.Items.Add(new ToolStripSeparator());
+        menu.Items.Add("새 버전 확인", null, (_, _) => CheckForUpdate(manual: true));
+        menu.Items.Add($"iPad Display 정보 (버전 {ShortVersion})", null, (_, _) => ShowAbout());
+        menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("종료", null, (_, _) => ExitThread());
         menu.Opening += (_, _) =>
         {
@@ -85,6 +95,8 @@ internal sealed class TrayContext : ApplicationContext
             Visible = true,
         };
         _icon.DoubleClick += (_, _) => ShowSettings();
+        _icon.BalloonTipClicked += (_, _) => { if (_balloonIsUpdate) OpenUpdate(); };
+        _updates = new UpdateChecker(rt.Loggers.CreateLogger("Update"));
 
         _timer = new System.Windows.Forms.Timer { Interval = 1000 };
         _timer.Tick += (_, _) => RefreshIcon();
@@ -112,11 +124,19 @@ internal sealed class TrayContext : ApplicationContext
             _rt.Displays.ResolutionMissing += (w, h) => _ui?.Post(_ => OfferResolution(w, h, asked: false), null);
             await _rt.StartAsync();
             _watcher = new DisplayWatcher(_rt);
+            // New releases: a minute after start (do not slow the start), then once a day.
+            _updateTimer = new System.Windows.Forms.Timer { Interval = 60_000 };
+            _updateTimer.Tick += (_, _) =>
+            {
+                _updateTimer.Interval = 24 * 60 * 60 * 1000;
+                CheckForUpdate(manual: false);
+            };
+            _updateTimer.Start();
             // Auto-started at sign-in: stay silent; the iPad app turns the monitor on when opened.
             // First run (no iPad allowed yet): open the QR window so setup starts right away.
             if (!_quietStart && _rt.Pairing.Devices.Count == 0 && _rt.Options.RequireApproval) ShowConnect();
             else if (!_quietStart)
-                _icon.ShowBalloonTip(5000, "iPad Display 실행 중", "iPad에서 iPad Display 앱을 열면 보조 모니터가 켜집니다.", ToolTipIcon.Info);
+                Balloon(5000, "iPad Display 실행 중", "iPad에서 iPad Display 앱을 열면 보조 모니터가 켜집니다.", ToolTipIcon.Info);
         }
         catch (Exception ex)
         {
@@ -140,7 +160,7 @@ internal sealed class TrayContext : ApplicationContext
             if (_lastProblemShown != _rt.FfmpegProblem)
             {
                 _lastProblemShown = _rt.FfmpegProblem;
-                _icon.ShowBalloonTip(10000, "iPad Display: ffmpeg 문제", _rt.FfmpegProblem, ToolTipIcon.Error);
+                Balloon(10000, "iPad Display: ffmpeg 문제", _rt.FfmpegProblem, ToolTipIcon.Error);
             }
         }
         else
@@ -156,7 +176,7 @@ internal sealed class TrayContext : ApplicationContext
         }
         var rw = _rt.Displays.ResolutionWarning;
         if (rw != null && rw != _lastResolutionWarningShown && clients > 0)
-            _icon.ShowBalloonTip(8000, "iPad Display: 해상도", rw, ToolTipIcon.Warning);
+            Balloon(8000, "iPad Display: 해상도", rw, ToolTipIcon.Warning);
         _lastResolutionWarningShown = rw;
         _icon.Icon = IconFor(color);
         var tip = $"iPad Display — {text}";
@@ -397,7 +417,7 @@ internal sealed class TrayContext : ApplicationContext
                 if (error == null)
                 {
                     _log.LogInformation("Added {W}x{H} to the virtual display", width, height);
-                    _icon.ShowBalloonTip(5000, "iPad Display", $"{width}x{height} 해상도를 추가했습니다.", ToolTipIcon.Info);
+                    Balloon(5000, "iPad Display", $"{width}x{height} 해상도를 추가했습니다.", ToolTipIcon.Info);
                     Task.Run(async () =>
                     {
                         await Task.Delay(3000); // the driver restarts and re-reports its modes
@@ -411,6 +431,58 @@ internal sealed class TrayContext : ApplicationContext
                 }
             }, null);
         });
+    }
+
+    private static string ShortVersion => UpdateChecker.TryParse(HostRuntime.Version, out var v) ? v.ToString(3) : HostRuntime.Version;
+
+    private async void CheckForUpdate(bool manual)
+    {
+        if (!manual && !_rt.Options.CheckForUpdates) return;
+        var found = await _updates.CheckAsync(HostRuntime.Version, CancellationToken.None);
+        if (found != null)
+        {
+            _updateItem.Text = $"새 버전 {found.Version} 받기…";
+            _updateItem.Visible = true;
+            if (manual || _updateBalloonShownFor != found.Version)
+            {
+                _updateBalloonShownFor = found.Version;
+                _balloonIsUpdate = true;
+                _icon.ShowBalloonTip(10000, $"iPad Display {found.Version}이(가) 나왔습니다",
+                    "여기를 누르면 다운로드 페이지가 열립니다. 받은 설치 파일을 실행하면 설정은 그대로 두고 업데이트됩니다.", ToolTipIcon.Info);
+            }
+        }
+        else if (manual)
+        {
+            var msg = _updates.LastChecked == null
+                ? "새 버전을 확인하지 못했습니다 (인터넷 연결 또는 GitHub 접속 문제)."
+                : $"최신 버전입니다 (현재 {ShortVersion}).";
+            MessageBox.Show(msg, "iPad Display", MessageBoxButtons.OK, MessageBoxIcon.Information);
+        }
+    }
+
+    /// <summary>Any balloon except the update offer (clicking it must not open the download page).</summary>
+    private void Balloon(int ms, string title, string text, ToolTipIcon icon)
+    {
+        _balloonIsUpdate = false;
+        _icon.ShowBalloonTip(ms, title, text, icon);
+    }
+
+    private void OpenUpdate()
+    {
+        if (_updates.Available is { } u) OpenUrl(u.PageUrl);
+    }
+
+    private void ShowAbout()
+    {
+        var notices = Path.Combine(AppContext.BaseDirectory, "licenses", "THIRD-PARTY-NOTICES.txt");
+        var text = $"iPad Display {HostRuntime.Version}\n\n" +
+                   "iPad를 Windows PC의 보조 모니터로 쓰는 무료 오픈소스 프로그램입니다 (MIT 라이선스).\n" +
+                   $"https://github.com/{UpdateChecker.Repository}\n\n" +
+                   "함께 배포하는 프로그램: FFmpeg (LGPL), Virtual Display Driver (MIT), QRCoder (MIT), .NET (MIT).\n" +
+                   (File.Exists(notices) ? $"라이선스와 고지: {notices}\n\n" : "\n") +
+                   "프로젝트 페이지를 열까요?";
+        if (MessageBox.Show(text, "iPad Display 정보", MessageBoxButtons.YesNo, MessageBoxIcon.Information) == DialogResult.Yes)
+            OpenUrl($"https://github.com/{UpdateChecker.Repository}");
     }
 
     private void ShowConnect()
@@ -431,7 +503,7 @@ internal sealed class TrayContext : ApplicationContext
         form.FormClosed += (_, _) => _pairingForms.Remove(r.DeviceId);
         _pairingForms[r.DeviceId] = form;
         form.Show();
-        _icon.ShowBalloonTip(5000, "새 iPad 연결 요청", $"코드 {r.DisplayCode} — 화면의 창에서 허용하거나 거부하세요.", ToolTipIcon.Info);
+        Balloon(5000, "새 iPad 연결 요청", $"코드 {r.DisplayCode} — 화면의 창에서 허용하거나 거부하세요.", ToolTipIcon.Info);
     }
 
     private void ClosePairing(string deviceId)
