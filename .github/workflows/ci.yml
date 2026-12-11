@@ -69,10 +69,8 @@ jobs:
       - name: Build the installer (app + LGPL ffmpeg + virtual display driver)
         shell: pwsh
         run: |
-          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
-          if (-not (Test-Path $iscc) -and -not (Get-Command iscc.exe -ErrorAction SilentlyContinue)) {
-            choco install innosetup -y --no-progress
-          }
+          # Korean is built into Inno Setup 6.3+; the runner image may have an older one.
+          choco upgrade innosetup -y --no-progress
           .\scripts\build-installer.ps1 -Version "0.3.${{ github.run_number }}" -SkipPublish
           Get-Item dist\IpadDisplaySetup.exe | Format-List Name, Length
       - name: Install, check and uninstall silently

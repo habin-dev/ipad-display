@@ -118,7 +118,7 @@ CI를 통과한 빌드는 `IpadDisplay.exe` 하나로도 올라갑니다. 이 �
 git clone https://github.com/habin-dev/ipad-display.git
 cd ipad-display
 .\scripts\publish.ps1            # dist\IpadDisplay.exe 하나 (.NET 런타임 포함)
-.\scripts\build-installer.ps1    # dist\IpadDisplaySetup.exe (Inno Setup 6 필요; ffmpeg·드라이버를 받아 해시 확인 후 포함)
+.\scripts\build-installer.ps1    # dist\IpadDisplaySetup.exe (Inno Setup 6.3 이상 필요; ffmpeg·드라이버를 받아 해시 확인 후 포함)
 ```
 
 ## 실행 방법

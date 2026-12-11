@@ -426,5 +426,3 @@ FodyWeavers.xsd
 #*.lscache
 dist/
 
-# Fetched by scripts/build-installer.ps1 for older Inno Setup versions
-installer/Korean.isl

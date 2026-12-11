@@ -101,13 +101,7 @@ if (-not $iscc) {
 }
 if (-not $iscc) { throw 'Inno Setup 6 (ISCC.exe) not found: install it from https://jrsoftware.org/isdl.php or "choco install innosetup"' }
 $korean = Join-Path (Split-Path $iscc) 'Languages\Korean.isl'
-if (-not (Test-Path $korean)) {
-    # Older Inno Setup versions ship Korean only as an unofficial translation.
-    $local = Join-Path $root 'installer\Korean.isl'
-    if (-not (Test-Path $local)) {
-        Get-Download 'https://raw.githubusercontent.com/jrsoftware/issrc/main/Files/Languages/Unofficial/Korean.isl' $local
-    }
-}
+if (-not (Test-Path $korean)) { throw "Inno Setup 6.3 or newer is needed (it includes Korean): $iscc" }
 & $iscc "/DAppVersion=$Version" "/DStage=$stage" "/DOutputDir=$dist" (Join-Path $root 'installer\IpadDisplay.iss')
 if ($LASTEXITCODE -ne 0) { throw 'ISCC failed' }
 Write-Host ""

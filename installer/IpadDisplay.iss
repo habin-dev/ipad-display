@@ -41,11 +41,7 @@ ShowLanguageDialog=no
 LanguageDetectionMethod=uilanguage
 
 [Languages]
-#if FileExists(AddBackslash(CompilerPath) + "Languages\Korean.isl")
 Name: "ko"; MessagesFile: "compiler:Languages\Korean.isl"
-#else
-Name: "ko"; MessagesFile: "Korean.isl"
-#endif
 Name: "en"; MessagesFile: "compiler:Default.isl"
 
 [CustomMessages]
