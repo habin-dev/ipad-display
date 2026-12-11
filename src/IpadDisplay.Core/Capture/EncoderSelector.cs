@@ -8,7 +8,7 @@ namespace IpadDisplay.Core.Capture;
 public sealed record ProbeResult(string ProfileId, bool Ok, string Message, DateTime At, TimeSpan Took, bool CaptureUnavailable = false);
 
 /// <summary>
-/// Picks the first working encoder in priority order (NVENC -> AMF -> QSV -> x264) by actually running a short
+/// Picks the first working encoder in priority order (NVENC -> AMF -> QSV -> x264/OpenH264) by actually running a short
 /// capture+encode and checking that a decodable stream comes out. Results are cached; failures expire after a
 /// while so a transient GPU problem does not pin the host to the CPU encoder forever.
 /// </summary>

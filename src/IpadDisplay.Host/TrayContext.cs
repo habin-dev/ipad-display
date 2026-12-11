@@ -19,6 +19,8 @@ internal sealed class TrayContext : ApplicationContext
     private readonly ToolStripMenuItem _displayMenu;
     private readonly ToolStripMenuItem _inputItem;
     private string? _lastResolutionWarningShown;
+    private readonly ToolStripMenuItem _addResolutionItem;
+    private bool _offeringResolution;
     private readonly System.Windows.Forms.Timer _timer;
     private readonly Dictionary<Color, Icon> _icons = new();
     private DisplayWatcher? _watcher;
@@ -47,6 +49,11 @@ internal sealed class TrayContext : ApplicationContext
         menu.Items.Add(_urlsMenu);
         _displayMenu = new ToolStripMenuItem("캡처할 모니터");
         menu.Items.Add(_displayMenu);
+        _addResolutionItem = new ToolStripMenuItem("iPad 해상도를 가상 모니터에 추가…", null, (_, _) =>
+        {
+            if (_rt.Displays.ClientResolution is { } r) OfferResolution(r.Width, r.Height, asked: true);
+        }) { Visible = false };
+        menu.Items.Add(_addResolutionItem);
         _inputItem = new ToolStripMenuItem("iPad 터치로 PC 조작") { CheckOnClick = true, Checked = rt.Options.AllowInput };
         _inputItem.Click += (_, _) =>
         {
@@ -64,7 +71,11 @@ internal sealed class TrayContext : ApplicationContext
         menu.Items.Add("설정 파일 직접 열기 (고급, 변경 후 재실행)", null, (_, _) => OpenPath(rt.Paths.ConfigFile));
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("종료", null, (_, _) => ExitThread());
-        menu.Opening += (_, _) => RefreshMenu();
+        menu.Opening += (_, _) =>
+        {
+            _addResolutionItem.Visible = _rt.Displays.ResolutionWarning?.Contains("모드가 없습니다") == true;
+            RefreshMenu();
+        };
 
         _icon = new NotifyIcon
         {
@@ -98,6 +109,7 @@ internal sealed class TrayContext : ApplicationContext
             _ui = SynchronizationContext.Current;
             _rt.Pairing.RequestStarted += r => _ui?.Post(_ => ShowPairing(r), null);
             _rt.Pairing.RequestEnded += (r, _) => _ui?.Post(_ => ClosePairing(r.DeviceId), null);
+            _rt.Displays.ResolutionMissing += (w, h) => _ui?.Post(_ => OfferResolution(w, h, asked: false), null);
             await _rt.StartAsync();
             _watcher = new DisplayWatcher(_rt);
             // Auto-started at sign-in: stay silent; the iPad app turns the monitor on when opened.
@@ -186,7 +198,15 @@ internal sealed class TrayContext : ApplicationContext
         var o = _rt.Options;
         var line = s.State == PipelineState.Streaming
             ? $"현재: {s.CurrentProfile?.Id} · {fps:0} fps · {bps / 1e6:0.0} Mbit/s · iPad {_rt.Hub.ClientCount}대"
-            : $"현재: {(s.State == PipelineState.Idle ? "대기 중 (iPad 앱을 열면 켜집니다)" : s.State.ToString())}";
+            : "현재: " + s.State switch
+            {
+                PipelineState.Idle => "대기 중 (iPad 앱을 열면 켜집니다)",
+                PipelineState.Starting or PipelineState.Probing => "캡처 시작 중",
+                PipelineState.Backoff or PipelineState.Error => "복구 중",
+                PipelineState.CaptureBlocked => "캡처 대기 (잠금 화면 등)",
+                PipelineState.NoFfmpeg => "ffmpeg를 찾을 수 없음",
+                _ => s.State.ToString(),
+            };
         line += $"\n화질 {o.EffectiveQuality} · 상한 {o.EffectiveBitrateMbps} Mbit/s · {o.FrameRate} fps";
         if (_rt.RefreshWarning() is { } rw) line += "\n⚠ " + rw;
         if (_rt.Displays.ResolutionWarning is { } dw) line += "\n⚠ " + dw;
@@ -334,6 +354,65 @@ internal sealed class TrayContext : ApplicationContext
     private ConnectForm? _connect;
 
     /// <summary>D3: QR code for the iPad's setup page and live progress.</summary>
+    /// <summary>
+    /// The virtual display has no mode for this iPad: offer to add it to the driver's settings. That needs
+    /// administrator rights (one UAC prompt); the virtual display then restarts with the new resolution.
+    /// </summary>
+    private void OfferResolution(int width, int height, bool asked)
+    {
+        if (_offeringResolution) return;
+        if (!VirtualDisplayDriver.IsInstalled())
+        {
+            if (asked)
+                MessageBox.Show("이 PC의 가상 모니터는 iPad Display가 설치한 드라이버가 아니라서 자동으로 추가할 수 없습니다.\n" +
+                    $"사용 중인 가상 모니터 프로그램의 설정에 {width}x{height} 해상도를 추가하세요.", "iPad Display",
+                    MessageBoxButtons.OK, MessageBoxIcon.Information);
+            return;
+        }
+        _offeringResolution = true;
+        try
+        {
+            var answer = MessageBox.Show(
+                $"연결된 iPad의 화면 크기({width}x{height})가 가상 모니터에 아직 없습니다.\n\n" +
+                "지금 추가할까요? Windows의 관리자 확인 창이 한 번 뜨고, 가상 모니터가 잠깐 꺼졌다 켜집니다.\n" +
+                "(iPad마다 처음 한 번만 필요합니다.)",
+                "iPad Display: iPad 해상도 추가", MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button1);
+            if (answer != DialogResult.Yes)
+            {
+                _offeringResolution = false;
+                return;
+            }
+        }
+        catch
+        {
+            _offeringResolution = false;
+            throw;
+        }
+        Task.Run(() =>
+        {
+            var error = DriverCommands.AddResolutionElevated(width, height);
+            _ui?.Post(_ =>
+            {
+                _offeringResolution = false;
+                if (error == null)
+                {
+                    _log.LogInformation("Added {W}x{H} to the virtual display", width, height);
+                    _icon.ShowBalloonTip(5000, "iPad Display", $"{width}x{height} 해상도를 추가했습니다.", ToolTipIcon.Info);
+                    Task.Run(async () =>
+                    {
+                        await Task.Delay(3000); // the driver restarts and re-reports its modes
+                        _rt.Displays.Refit();
+                    });
+                }
+                else if (error != "취소됨")
+                {
+                    _log.LogWarning("Adding {W}x{H} failed: {Error}", width, height, error);
+                    MessageBox.Show($"해상도를 추가하지 못했습니다.\n\n{error}", "iPad Display", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                }
+            }, null);
+        });
+    }
+
     private void ShowConnect()
     {
         if (_connect is { IsDisposed: false }) { _connect.Activate(); return; }

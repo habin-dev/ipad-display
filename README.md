@@ -25,6 +25,7 @@ Windows 호스트 (C# .NET 8 트레이 앱)                                     
 | **P4** | 설정 창, 화질 프리셋, 120Hz 실험 | **완료** (실기: 설정 창·120Hz 확인) → [설정 창](#설정-창-p4) |
 | **D1** | 기기 승인: 처음 연결하는 iPad는 PC에서 허용해야 화면·조작 가능 | **완료** (실기 확인) → [기기 승인](#기기-승인-d1) |
 | **D3** | iPad 연결 쉽게: QR 코드 창, 스스로 확인하는 설치 안내, 홈 화면 추가 안내 | **완료** (실기 확인) |
+| **D2** | 설치 프로그램 하나로 끝: ffmpeg·가상 모니터 드라이버·방화벽·시작 메뉴, 깨끗한 제거, 새 iPad 해상도 자동 추가 | **완료** (실기: 노트북 Windows 11 + Intel/NVIDIA에서 설치·확장 확인, 제거는 CI에서 확인) → [설치](#설치) |
 
 이 저장소의 개발 환경(Linux)에서 확인한 것:
 
@@ -58,47 +59,79 @@ Windows 호스트 (C# .NET 8 트레이 앱)                                     
 ## 준비물
 
 - Windows 10 1809 이상 / Windows 11 (64비트)
-- **ffmpeg 6.1 이상**, `ddagrab` 필터 포함 빌드. 예: <https://www.gyan.dev/ffmpeg/builds/> 의 `ffmpeg-release-essentials.zip`
+- (설치 프로그램을 쓰지 않을 때만) **ffmpeg 6.1 이상**, `ddagrab` 필터 포함 빌드. 예: <https://www.gyan.dev/ffmpeg/builds/> 의 `ffmpeg-release-essentials.zip`
 - iPadOS 16.4 이상 (WebCodecs). HEVC는 iPad에서 실제로 디코딩되는지 자동 확인 후 안 되면 H.264로 전환합니다.
 - (유선) iPad용 USB-C 이더넷 어댑터 + LAN 케이블
 - (직접 빌드할 경우) .NET 8 SDK
 
-## 빌드
+## 설치
 
-### 방법 A: 빌드된 exe 받기 (권장)
+### 방법 A: 설치 프로그램 (권장)
 
-CI를 통과한 빌드는 항상 같은 주소에 `IpadDisplay.exe` 하나로 올라갑니다 (GitHub에 로그인한 브라우저에서 클릭).
+| 버전 | 다운로드 |
+|---|---|
+| 최신 정식 (`main`) | <https://github.com/habin-dev/ipad-display/releases/latest/download/IpadDisplaySetup.exe> |
+| 개발 중 (작업 브랜치, 테스트용) | <https://github.com/habin-dev/ipad-display/releases/download/dev/IpadDisplaySetup.exe> |
+
+`IpadDisplaySetup.exe`를 실행하고 **다음**만 누르면 됩니다 (관리자 확인 한 번). 설치 프로그램이 하는 일:
+
+- `C:\Program Files\iPad Display`에 앱과 **ffmpeg**(LGPL 빌드: NVENC/AMF/Quick Sync, GPU가 없으면 OpenH264) 설치
+- **가상 모니터 드라이버**([Virtual Display Driver](https://github.com/VirtualDrivers/Virtual-Display-Driver), MIT, 서명됨) 설치,
+  설정 파일(`C:\VirtualDisplayDriver\vdd_settings.xml`)에 iPad 해상도(아래 표)와 60/120Hz를 미리 추가
+  (주사율은 60/120Hz만 남김: 해상도×주사율 조합이 너무 많으면 드라이버가 모니터를 아예 만들지 못함)
+  (체크를 끄면 주 모니터 미러링으로만 동작)
+- **방화벽** 허용 규칙(모든 네트워크 프로필, USB-C 유선 직결 포함), 시작 메뉴 바로가기
+- 이미 설치되어 있으면 실행 중인 앱을 닫고 **업데이트** (설정·허용한 iPad는 그대로)
+
+설치 후 앱이 바로 실행되고 **iPad 연결하기** 창(QR 코드)이 뜹니다 → [실행 방법](#실행-방법) 4번부터.
+
+미리 넣는 해상도 (가로·세로 모두): iPad Pro 13" 2752x2064, 12.9"/Air 13" 2732x2048, Pro 11" M4 2420x1668,
+Pro 11"/Air 11" 2388x1668, Air 10.9"/iPad 10세대·A16 2360x1640, mini 6·7 2266x1488, iPad 7~9세대 2160x1620, 2048x1536,
+그리고 iPad Pro 13" M4 홈 화면 앱 실측 크기 2752x1936 / 2064x2624.
+목록에 없는 크기의 iPad가 연결되면 PC에 **"iPad 해상도 추가"** 안내가 뜹니다. **예**를 누르면 Windows 관리자 확인 창이 한 번 뜨고,
+해상도를 추가한 뒤 가상 모니터를 다시 시작합니다 (iPad마다 처음 한 번; 나중에 하려면 트레이 메뉴 **iPad 해상도를 가상 모니터에 추가…**).
+
+**제거**: 설정 › 앱 › 설치된 앱 › iPad Display › 제거. 앱, ffmpeg, 방화벽 규칙, 시작 시 자동 실행, 그리고 설치 프로그램이 넣은
+가상 모니터 드라이버까지 지웁니다 (설치 전에 직접 설치해 둔 드라이버는 그대로 둠). 설정·인증서·허용한 iPad 목록을 지울지 물어봅니다.
+드라이버 설치·제거 기록: `%ProgramData%\IpadDisplay\driver.log`.
+
+> 아직 코드 서명이 없어서 처음 실행 시 SmartScreen이 막으면 **추가 정보 → 실행**을 누르세요 (D4에서 서명 예정).
+> 드라이버는 Microsoft가 아니라 SignPath Foundation이 서명했으므로, 설치하는 동안에만 그 게시자를 "신뢰할 수 있는 게시자"에
+> 넣었다가 설치가 끝나면 바로 뺍니다 (Windows의 "이 장치 소프트웨어를 설치하시겠습니까?" 창 없이 설치하기 위해).
+
+### 방법 B: exe만 받기 (수동 설치)
+
+CI를 통과한 빌드는 `IpadDisplay.exe` 하나로도 올라갑니다. 이 경우 ffmpeg, 가상 모니터 드라이버, 방화벽은 직접 준비합니다
+(아래 [실행 방법](#실행-방법), [확장 모니터로 쓰기](#확장-모니터로-쓰기-p1-가상-디스플레이) 참고).
 
 | 버전 | 다운로드 |
 |---|---|
 | 최신 정식 (`main`) | <https://github.com/habin-dev/ipad-display/releases/latest/download/IpadDisplay.exe> |
 | 개발 중 (작업 브랜치, 테스트용) | <https://github.com/habin-dev/ipad-display/releases/download/dev/IpadDisplay.exe> |
 
-받은 파일로 `C:\IpadDisplay\IpadDisplay.exe`를 덮어쓰면 됩니다 (실행 중이면 트레이에서 먼저 종료).
+받은 파일로 기존 `IpadDisplay.exe`를 덮어쓰면 됩니다 (실행 중이면 트레이에서 먼저 종료).
 어떤 커밋의 빌드인지는 [Releases](https://github.com/habin-dev/ipad-display/releases) 페이지에, 실행 중인 버전은 로그 첫 줄(`host 0.1.0+<커밋>`)에 나옵니다.
 보조 스크립트(`allow-firewall.ps1`, `collect-logs.ps1`)도 같은 Releases 페이지에 있습니다.
 
-### 방법 B: PC에서 직접 빌드
+### 방법 C: PC에서 직접 빌드
 
 ```powershell
 git clone https://github.com/habin-dev/ipad-display.git
 cd ipad-display
-.\scripts\publish.ps1
+.\scripts\publish.ps1            # dist\IpadDisplay.exe 하나 (.NET 런타임 포함)
+.\scripts\build-installer.ps1    # dist\IpadDisplaySetup.exe (Inno Setup 6.3 이상 필요; ffmpeg·드라이버를 받아 해시 확인 후 포함)
 ```
-
-`dist\IpadDisplay.exe` 하나가 생깁니다 (.NET 런타임 포함, 설치 불필요).
-서명되지 않은 exe라서 처음 실행 시 SmartScreen이 막으면 **추가 정보 → 실행**을 누르세요.
 
 ## 실행 방법
 
-1. **ffmpeg 배치**: `ffmpeg.exe`를 `IpadDisplay.exe`와 같은 폴더에 두세요.
+1. **ffmpeg 배치** (설치 프로그램을 썼다면 건너뜀): `ffmpeg.exe`를 `IpadDisplay.exe`와 같은 폴더에 두세요.
    (또는 `%LOCALAPPDATA%\IpadDisplay\ffmpeg\bin\ffmpeg.exe`, PATH, 또는 `config.json`의 `FfmpegPath`)
 2. **실행**: `IpadDisplay.exe`를 더블클릭하면 알림 영역(트레이)에 모니터 모양 아이콘이 생깁니다 (cmd 창 필요 없음).
    처음 실행할 때 **Windows 시작 시 자동 실행**이 등록되므로, 이후에는 PC를 켜면 트레이에서 조용히 대기합니다
    (트레이 메뉴에서 끌 수 있음).
    - 아이콘 색: 파랑=대기, 노랑=캡처 시작 중, 초록=전송 중, 주황=복구 중, 회색=캡처 대기(잠금 화면 등), 빨강=ffmpeg 문제
    - 처음 실행 시 Windows 방화벽 창이 뜨면 **개인 네트워크** 허용
-3. **방화벽(유선 직결 시 필수)**: USB-C 이더넷으로 PC와 iPad를 직접 연결하면 Windows가 그 연결을
+3. **방화벽(유선 직결 시 필수, 설치 프로그램을 썼다면 건너뜀)**: USB-C 이더넷으로 PC와 iPad를 직접 연결하면 Windows가 그 연결을
    "식별되지 않은 네트워크(공용)"로 분류해서 막습니다. 관리자 PowerShell에서 한 번 실행하세요.
    ```powershell
    powershell -ExecutionPolicy Bypass -File .\scripts\allow-firewall.ps1
@@ -147,6 +180,9 @@ IpadDisplay.exe --list-displays 캡처할 수 있는 모니터 목록, 지원 �
 기본 상태(가상 디스플레이 없음)에서는 주 모니터를 **미러링**합니다. iPad를 **별도의 확장 모니터**로 쓰려면
 Windows에 가상 모니터를 하나 만들어야 합니다. 서명된 오픈소스 드라이버
 [Virtual Display Driver](https://github.com/VirtualDrivers/Virtual-Display-Driver)를 사용합니다.
+
+**설치 프로그램([방법 A](#방법-a-설치-프로그램-권장))을 썼다면 1~2단계는 이미 되어 있습니다.** 3단계(배율 등)만 확인하세요.
+아래는 exe만 받아 수동으로 설치하는 경우입니다.
 
 ### 1. 드라이버 설치
 
@@ -211,7 +247,7 @@ iPad Pro 13" 해상도를 가로·세로 두 방향 모두 추가합니다 (다�
 - 해상도가 iPad와 정확히 같으면 iPad에서 1:1로 그려지므로 글자가 가장 선명합니다.
 - **iPad 상태 표시줄(시계·배터리)**: 화면을 한 번 탭하면 전체 화면으로 전환해 상태 표시줄을 숨기려고 시도합니다.
   전체 화면이 안 되는 환경에서는 상태 표시줄 **아래**부터 그리고, 가상 모니터도 그 크기(예: 2752x2000)에 맞추려고 합니다.
-  그 크기가 드라이버에 없으면 트레이/로그에 `... 모드가 없습니다`로 정확한 크기가 나오니, 그 해상도를 `vdd_settings.xml`에 추가하세요.
+  그 크기가 드라이버에 없으면 PC에 "iPad 해상도 추가" 안내가 뜹니다 (설치 프로그램으로 넣은 드라이버일 때; 수동 설치라면 트레이/로그에 나온 크기를 `vdd_settings.xml`에 추가).
   실기 예 (iPad Pro 13" M4, iPadOS 홈 화면 앱, 전체 화면 불가): 가로 **2752x1936**, 세로 **2064x2624**. 추가 후에는 PC 재부팅이 확실합니다.
 - **작업 표시줄**: 설정 › 개인 설정 › 작업 표시줄 › 작업 표시줄 동작에서 "모든 디스플레이에 작업 표시줄 표시"를 켜고,
   "작업 표시줄 앱 표시 위치"를 "모든 작업 표시줄"로 두면 iPad 쪽에도 아이콘이 보입니다.
@@ -223,7 +259,7 @@ iPad Pro 13" 해상도를 가로·세로 두 방향 모두 추가합니다 (다�
   드라이버는 설치된 채로 남고, Windows 설정 › 디스플레이에서 "이 디스플레이 연결 끊기"를 누른 것과 같은 상태가 됩니다.
 - 드라이버 문서에 따르면 **GPU 드라이버를 업데이트하기 전에는 Virtual Display Driver를 제거**하는 것이 좋습니다.
   화면이 안 나오는 문제가 생기면 `Win + P`로 표시 모드를 바꾸거나 안전 모드에서 장치를 제거하세요.
-- 제거: 설정 › 앱 › 설치된 앱 › Virtual Display Driver › 제거.
+- 제거: 설치 프로그램이 넣었다면 iPad Display를 제거할 때 함께 지워집니다. 직접 설치했다면 설정 › 앱 › 설치된 앱 › Virtual Display Driver › 제거.
 
 ## iPad 터치로 조작하기 (P2)
 
@@ -389,7 +425,7 @@ iPad 화면을 만지면 PC 마우스로 동작합니다 (캡처 중인 모니�
 | 화면이 안 나오고 주황색 반복 | 로그의 `not usable:` 이유 확인. `Encoder`를 `libx264`로 강제해 캡처 자체가 되는지 확인 |
 | 글자가 흐림 | 미러링 중이면 PC 해상도를 iPad에 맞춰 늘려 보여 주므로 흐립니다 → [가상 디스플레이](#확장-모니터로-쓰기-p1-가상-디스플레이) 사용. 그래도 흐리면 `Quality`를 낮추기(예: 16), `BitrateMbps` 올리기 |
 | 가상 디스플레이가 아니라 주 모니터가 나옴 | `IpadDisplay.exe --list-displays`에서 가상 모니터가 `virtual`로 표시되는지 확인. 아니면 트레이 › 캡처할 모니터에서 직접 선택 |
-| 가상 디스플레이 해상도가 안 바뀜 | 트레이 풍선/`/api/status`의 `resolutionWarning` 확인. "모드가 없습니다"면 `vdd_settings.xml`에 해상도를 추가하고 드라이버 재시작 |
+| 가상 디스플레이 해상도가 안 바뀜 | 트레이 풍선/`/api/status`의 `resolutionWarning` 확인. "모드가 없습니다"면 트레이 메뉴 **iPad 해상도를 가상 모니터에 추가…** (수동 설치 드라이버라면 `vdd_settings.xml`에 추가하고 드라이버 재시작) |
 
 ## 개발
 
@@ -400,7 +436,8 @@ src/IpadDisplay.Host/          Windows 트레이 앱 (net8.0-windows): 트레이
 tools/IpadDisplay.DevServer/   크로스플랫폼 개발 서버: 테스트 패턴(lavfi) + libx264/libx265
 tests/IpadDisplay.Tests/       xunit 단위 테스트
 tests/e2e/run-e2e.js           Playwright 종단 간 테스트
-scripts/                       publish / 방화벽 / 오프라인 로그 수집 (PowerShell)
+installer/                     Inno Setup 스크립트, 함께 배포하는 프로그램의 라이선스·고지
+scripts/                       publish / 설치 프로그램 빌드 / 방화벽 / 오프라인 로그 수집 (PowerShell)
 ```
 
 ```bash

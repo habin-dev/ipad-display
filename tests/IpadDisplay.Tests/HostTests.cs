@@ -66,7 +66,7 @@ public class CommandTests
         var src = new DdaGrabSource();
         Assert.Equal(new[] { "hevc_nvenc", "hevc_nvenc/dl", "hevc_amf", "hevc_amf/dl", "hevc_qsv", "hevc_qsv/dl" },
             src.Candidates(VideoCodec.Hevc).Select(c => c.Id));
-        Assert.Equal(new[] { "h264_nvenc", "h264_nvenc/dl", "h264_amf", "h264_amf/dl", "h264_qsv", "h264_qsv/dl", "libx264" },
+        Assert.Equal(new[] { "h264_nvenc", "h264_nvenc/dl", "h264_amf", "h264_amf/dl", "h264_qsv", "h264_qsv/dl", "libx264", "libopenh264" },
             src.Candidates(VideoCodec.H264).Select(c => c.Id));
     }
 

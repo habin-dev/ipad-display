@@ -87,7 +87,11 @@ public sealed class DdaGrabSource : ICaptureSource
             new($"{c}_qsv/dl", $"{c}_qsv", codec, EncoderVendor.Qsv, Download),
         };
         if (codec == VideoCodec.H264)
+        {
+            // CPU fallbacks: x264 when the user supplies a GPL ffmpeg, OpenH264 in the bundled LGPL build.
             list.Add(new("libx264", "libx264", codec, EncoderVendor.Software, "hwdownload,format=bgra,format=yuv420p"));
+            list.Add(new("libopenh264", "libopenh264", codec, EncoderVendor.Software, "hwdownload,format=bgra,format=yuv420p"));
+        }
         return list;
     }
 }

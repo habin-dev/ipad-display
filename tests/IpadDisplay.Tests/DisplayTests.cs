@@ -144,11 +144,15 @@ public class DisplayTests
         Assert.Empty(fake.SetCalls);
         Assert.Contains("미러링", dm.ResolutionWarning);
 
+        var missing = new List<(int, int)>();
+        dm.ResolutionMissing += (w, h) => missing.Add((w, h));
         fake.Displays.Add(Virtual(2));
         fake.Modes[@"\\.\DISPLAY2"] = new() { new(1920, 1080, 60) };
         dm.OnClientScreen(Screen(2064, 2752, 2752, 2064));
+        dm.OnClientScreen(Screen(2064, 2752, 2752, 2064));
         Assert.Empty(fake.SetCalls);
-        Assert.Contains("vdd_settings.xml", dm.ResolutionWarning);
+        Assert.Contains("해상도 추가", dm.ResolutionWarning);
+        Assert.Equal(new[] { (2752, 2064) }, missing); // offered once per size
     }
 
     [Fact]

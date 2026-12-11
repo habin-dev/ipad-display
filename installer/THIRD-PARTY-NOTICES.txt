@@ -1,0 +1,30 @@
+iPad Display - third-party software
+====================================
+
+The installer ships these programs unmodified, next to iPad Display. Their full license texts are in this
+folder.
+
+1. FFmpeg (ffmpeg.exe)
+   License:  GNU Lesser General Public License v2.1 or later (LGPL build, file FFmpeg-LICENSE.txt)
+   Build:    "win64-lgpl" release-branch build by BtbN, https://github.com/BtbN/FFmpeg-Builds
+             (the exact version is printed by "ffmpeg -version" and in iPad Display's diagnostics)
+   Source:   https://github.com/FFmpeg/FFmpeg (release branch named by the version, e.g. release/9.1),
+             build scripts: https://github.com/BtbN/FFmpeg-Builds
+   iPad Display runs ffmpeg.exe as a separate program. You may replace it with any other ffmpeg build
+   (put it in the installation folder, or set "FfmpegPath" in %LOCALAPPDATA%\IpadDisplay\config.json).
+   The LGPL build includes OpenH264 (BSD, Cisco) as the CPU fallback encoder; it is compiled from source,
+   so Cisco's binary patent licence does not cover it. GPU encoders (NVENC/AMF/Quick Sync) are used first.
+
+2. Virtual Display Driver (driver\MttVDD.*)
+   License:  MIT, Copyright (c) 2024 Virtual Display (file VirtualDisplayDriver-LICENSE.txt)
+   Source:   https://github.com/VirtualDrivers/Virtual-Display-Driver
+   Signed by SignPath Foundation. Installed as the "Virtual Display Driver" display adapter and removed
+   again when iPad Display is uninstalled (unless it was already installed before).
+
+3. QRCoder (inside IpadDisplay.exe)
+   License:  MIT (file QRCoder-LICENSE.txt)
+   Source:   https://github.com/codebude/QRCoder
+
+4. .NET runtime (inside IpadDisplay.exe)
+   License:  MIT, Copyright (c) .NET Foundation and Contributors
+   Source:   https://github.com/dotnet/runtime

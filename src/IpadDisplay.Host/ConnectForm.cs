@@ -39,8 +39,8 @@ internal sealed class ConnectForm : Form
         Font = new Font("Segoe UI", 10f);
         Padding = new Padding(16);
 
-        // Wi-Fi / Ethernet first; link-local (169.254, USB-C direct cable) last.
-        foreach (var a in addresses.OrderBy(a => a.Address.ToString().StartsWith("169.254.") ? 1 : 0))
+        // Wi-Fi / Ethernet with a router first; link-local (USB-C direct cable), then virtual adapters last.
+        foreach (var a in addresses.OrderBy(NetworkInfo.Rank))
         {
             _ips.Add(a.Address.ToString());
             _address.Items.Add($"{a.Address}  ({a.InterfaceName})");
