@@ -100,6 +100,8 @@ jobs:
           if ($LASTEXITCODE -eq 0) { throw 'firewall rule left after uninstall' }
           Get-PnpDevice -Class Display -ErrorAction SilentlyContinue | Format-Table -AutoSize Status, FriendlyName, InstanceId | Out-Host
           if (Get-PnpDevice -ErrorAction SilentlyContinue | Where-Object { $_.HardwareID -contains 'Root\MttVDD' }) { throw 'virtual display device left after uninstall' }
+          Write-Host 'install/uninstall OK'
+          exit 0  # netsh above failed on purpose (rule gone); do not let its exit code fail the step
       - name: Smoke test DXGI display enumeration (--list-displays)
         shell: pwsh
         run: |
