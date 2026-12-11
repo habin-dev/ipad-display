@@ -87,6 +87,8 @@ jobs:
           if ($p.ExitCode -ne 0 -or -not (Test-Path settings.png)) { throw "--screenshot-settings failed ($($p.ExitCode))" }
           $p = Start-Process -FilePath dist\IpadDisplay.exe -ArgumentList '--screenshot-pairing','pairing.png' -Wait -PassThru
           if ($p.ExitCode -ne 0 -or -not (Test-Path pairing.png)) { throw "--screenshot-pairing failed ($($p.ExitCode))" }
+          $p = Start-Process -FilePath dist\IpadDisplay.exe -ArgumentList '--screenshot-connect','connect.png' -Wait -PassThru
+          if ($p.ExitCode -ne 0 -or -not (Test-Path connect.png)) { throw "--screenshot-connect failed ($($p.ExitCode))" }
       - name: Publish to rolling release
         if: github.event_name == 'push'
         shell: bash
@@ -108,6 +110,7 @@ jobs:
           FILES=(dist/IpadDisplay.exe scripts/*.ps1)
           [ -f settings.png ] && FILES+=(settings.png)
           [ -f pairing.png ] && FILES+=(pairing.png)
+          [ -f connect.png ] && FILES+=(connect.png)
           # Never delete first: a failed create would leave the download link dead.
           if gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
             # Move the tag to this commit, then replace the assets in place.

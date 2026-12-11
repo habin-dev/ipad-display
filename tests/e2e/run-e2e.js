@@ -365,6 +365,42 @@ async function main() {
     if (!/display refresh ~\d+ Hz/.test(logs)) throw new Error('client did not report its display refresh rate');
   });
 
+  // D3: setup wizard and the Safari-tab guide.
+  // A private address of this machine (the host only serves LAN addresses), to see the progress the way the PC would.
+  const lanIp = Object.values(os.networkInterfaces()).flat()
+    .find(a => a && a.family === 'IPv4' && !a.internal && /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|169\.254\.)/.test(a.address))?.address;
+  await step('setup wizard detects the trusted certificate (and the PC sees the progress)', async () => {
+    const ctx8 = await browser.newContext({ ignoreHTTPSErrors: true });
+    const p8 = await ctx8.newPage();
+    const host = lanIp || '127.0.0.1';
+    await p8.goto(`http://${host}:${HTTP}/setup`);
+    await waitFor('trusted', async () => (await p8.textContent('#check')).includes('신뢰되었습니다'));
+    if (await p8.isHidden('#all-done')) throw new Error('done card not shown');
+    if (!(await p8.getAttribute('#s4', 'class')).includes('current')) throw new Error('step 4 not current');
+    if (!(await p8.getAttribute('#s1', 'class')).includes('ok')) throw new Error('step 1 not marked done');
+    if (lanIp) {
+      const st = await waitFor('setup progress on the PC', async () => { const s = (await status()).setup; return s.step === 'CertificateTrusted' && s; });
+      if (st.address !== lanIp) throw new Error('progress address ' + st.address);
+      console.log(`        (PC saw ${st.step} from ${st.address})`);
+    } else console.log('        (no LAN address: PC-side progress not checked)');
+    await ctx8.close();
+  });
+
+  await step('Safari tab shows the add-to-home-screen guide instead of connecting', async () => {
+    const ctx9 = await browser.newContext({ ignoreHTTPSErrors: true, viewport: { width: 1024, height: 768 } });
+    await ctx9.addInitScript(() => Object.defineProperty(navigator, 'standalone', { value: false }));
+    const p9 = await ctx9.newPage();
+    await p9.goto(base + '/');
+    await waitFor('guide', async () => (await p9.textContent('#status-title')).includes('홈 화면에 추가'));
+    await new Promise(r => setTimeout(r, 1000));
+    if ((await stats(p9)).decoded !== 0) throw new Error('connected although the guide is shown');
+    await p9.click('#status-action');                        // "use it in Safari anyway"
+    await waitFor('decoded after choosing Safari', async () => (await stats(p9)).decoded >= 10);
+    await p9.reload();                                        // the choice is remembered
+    await waitFor('decoded after reload', async () => { const s = await stats(p9); return s && s.decoded >= 10; });
+    await ctx9.close();
+  });
+
   // D1: device approval. A new iPad gets nothing (no video, no virtual display) until it is allowed on the PC.
   await stopServer();
   startServer(['--pairing', '--fake-displays', '--virtual-off', '1']);

@@ -42,6 +42,7 @@ internal sealed class TrayContext : ApplicationContext
         menu.Items.Add(new ToolStripSeparator());
         var settingsItem = new ToolStripMenuItem("설정…", null, (_, _) => ShowSettings()) { Font = new Font(menu.Font, FontStyle.Bold) };
         menu.Items.Add(settingsItem);
+        menu.Items.Add("iPad 연결하기…", null, (_, _) => ShowConnect());
         _urlsMenu = new ToolStripMenuItem("iPad 접속 주소 (클릭하면 복사)");
         menu.Items.Add(_urlsMenu);
         _displayMenu = new ToolStripMenuItem("캡처할 모니터");
@@ -100,7 +101,9 @@ internal sealed class TrayContext : ApplicationContext
             await _rt.StartAsync();
             _watcher = new DisplayWatcher(_rt);
             // Auto-started at sign-in: stay silent; the iPad app turns the monitor on when opened.
-            if (!_quietStart)
+            // First run (no iPad allowed yet): open the QR window so setup starts right away.
+            if (!_quietStart && _rt.Pairing.Devices.Count == 0 && _rt.Options.RequireApproval) ShowConnect();
+            else if (!_quietStart)
                 _icon.ShowBalloonTip(5000, "iPad Display 실행 중", "iPad에서 iPad Display 앱을 열면 보조 모니터가 켜집니다.", ToolTipIcon.Info);
         }
         catch (Exception ex)
@@ -326,6 +329,19 @@ internal sealed class TrayContext : ApplicationContext
     {
         try { Process.Start(new ProcessStartInfo(path) { UseShellExecute = true }); }
         catch (Exception ex) { _log.LogWarning("Could not open {Path}: {Message}", path, ex.Message); }
+    }
+
+    private ConnectForm? _connect;
+
+    /// <summary>D3: QR code for the iPad's setup page and live progress.</summary>
+    private void ShowConnect()
+    {
+        if (_connect is { IsDisposed: false }) { _connect.Activate(); return; }
+        _connect = new ConnectForm(_rt.Options.HttpPort, Core.Web.NetworkInfo.LocalIPv4(), () => _rt.Setup.Latest,
+            () => _rt.Pairing.Devices.Count, () => _rt.Hub.ClientCount);
+        _connect.FormClosed += (_, _) => _connect = null;
+        _connect.Show();
+        _connect.Activate();
     }
 
     /// <summary>D1: an unknown iPad asks to connect. Shows the code to compare with the iPad's screen.</summary>

@@ -31,13 +31,15 @@ public sealed class WebServer : IAsyncDisposable
     private readonly Input.InputRouter? _input;
     private readonly Input.PenRouter? _pen;
     private readonly Security.DevicePairing? _pairing;
+    private readonly SetupProgress? _setup;
     private WebApplication? _app;
 
     public WebServer(HostOptions options, CertificateManager certs, StreamHub hub, EmbeddedAssets assets, ILoggerFactory loggers,
         Func<object> status, Action<string> restart, Action<JsonElement?>? clientScreen = null, Input.InputRouter? input = null, Input.PenRouter? pen = null,
-        Security.DevicePairing? pairing = null)
+        Security.DevicePairing? pairing = null, SetupProgress? setup = null)
     {
         _pairing = pairing;
+        _setup = setup;
         _options = options;
         _certs = certs;
         _hub = hub;
@@ -104,9 +106,12 @@ public sealed class WebServer : IAsyncDisposable
             var https = ctx.Request.IsHttps;
             var method = ctx.Request.Method;
 
+            var remote = ctx.Connection.RemoteIpAddress;
+            var fromIpad = remote != null && !NetworkInfo.IsLoopback(remote);
             if (path == "/ws")
             {
                 if (!https) { ctx.Response.StatusCode = 400; return; }
+                if (fromIpad) _setup?.Report(remote!.MapToIPv4().ToString(), SetupProgress.Step.DisplayOpened);
                 await ws.HandleAsync(ctx);
                 return;
             }
@@ -118,6 +123,7 @@ public sealed class WebServer : IAsyncDisposable
                     return;
                 case "/setup":
                 case "/setup/":
+                    if (fromIpad) _setup?.Report(remote!.MapToIPv4().ToString(), SetupProgress.Step.SetupPageOpened);
                     await ServeAsset(ctx, "/setup.html");
                     return;
                 case "/ca.crt":
@@ -126,6 +132,8 @@ public sealed class WebServer : IAsyncDisposable
                     await ctx.Response.Body.WriteAsync(_certs.CaDer);
                     return;
                 case "/api/ping":
+                    // Reached over HTTPS from the iPad's setup page = the certificate is installed and trusted.
+                    if (https && fromIpad) _setup?.Report(remote!.MapToIPv4().ToString(), SetupProgress.Step.CertificateTrusted);
                     ctx.Response.Headers.AccessControlAllowOrigin = "*";
                     await WriteJson(ctx, new { ok = true, https });
                     return;
