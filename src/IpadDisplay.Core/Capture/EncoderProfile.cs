@@ -85,6 +85,11 @@ public static class EncoderTuning
             {
                 "-preset", "superfast", "-tune", "zerolatency", "-crf", q, "-maxrate", rate, "-bufsize", rate, "-profile:v", "high",
             },
+            // Constrained Baseline (no B-frames, decodes everywhere); never skips frames to hit the rate.
+            "libopenh264" => new[]
+            {
+                "-rc_mode", "quality", "-b:v", rate, "-maxrate", rate, "-allow_skip_frames", "0",
+            },
             "libx265" => new[]
             {
                 "-preset", "ultrafast", "-tune", "zerolatency", "-crf", q, "-x265-params", "log-level=error:frame-threads=1",

@@ -66,6 +66,42 @@ jobs:
           dotnet-version: '8.0.x'
       - name: Publish self-contained exe
         run: dotnet publish src/IpadDisplay.Host/IpadDisplay.Host.csproj -c Release -r win-x64 -o dist
+      - name: Build the installer (app + LGPL ffmpeg + virtual display driver)
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc) -and -not (Get-Command iscc.exe -ErrorAction SilentlyContinue)) {
+            choco install innosetup -y --no-progress
+          }
+          .\scripts\build-installer.ps1 -Version "0.3.${{ github.run_number }}" -SkipPublish
+          Get-Item dist\IpadDisplaySetup.exe | Format-List Name, Length
+      - name: Install, check and uninstall silently
+        shell: pwsh
+        run: |
+          $app = "$env:ProgramFiles\iPad Display"
+          $p = Start-Process dist\IpadDisplaySetup.exe -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/LOG=setup.log' -Wait -PassThru
+          Write-Host "setup exit code: $($p.ExitCode)"
+          Get-Content "$env:ProgramData\IpadDisplay\driver.log" -ErrorAction SilentlyContinue
+          if ($p.ExitCode -ne 0) { Get-Content setup.log -Tail 40; throw "setup failed ($($p.ExitCode))" }
+          foreach ($f in 'IpadDisplay.exe', 'ffmpeg.exe', 'driver\MttVDD.inf', 'licenses\THIRD-PARTY-NOTICES.txt', 'unins000.exe') {
+            if (-not (Test-Path "$app\$f")) { throw "missing after install: $f" }
+          }
+          netsh advfirewall firewall show rule name="iPad Display" | Out-Host
+          if ($LASTEXITCODE -ne 0) { throw 'firewall rule missing' }
+          Get-PnpDevice -Class Display -ErrorAction SilentlyContinue | Format-Table -AutoSize Status, FriendlyName, InstanceId | Out-Host
+          Get-Content C:\VirtualDisplayDriver\vdd_settings.xml -ErrorAction SilentlyContinue | Select-String '<width>|<g_refresh_rate>' | Select-Object -First 8 | Out-Host
+          Start-Sleep -Seconds 5
+          $l = Start-Process "$app\IpadDisplay.exe" -ArgumentList '--list-displays','--out','installed-displays.txt' -Wait -PassThru
+          Get-Content installed-displays.txt
+          Copy-Item "$env:ProgramData\IpadDisplay\driver.log" install-driver.log -ErrorAction SilentlyContinue
+          $u = Start-Process "$app\unins000.exe" -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -Wait -PassThru
+          for ($i = 0; $i -lt 30 -and (Test-Path "$app\IpadDisplay.exe"); $i++) { Start-Sleep -Seconds 1 }
+          Write-Host "uninstall exit code: $($u.ExitCode)"
+          if (Test-Path "$app\IpadDisplay.exe") { throw 'files left after uninstall' }
+          netsh advfirewall firewall show rule name="iPad Display" | Out-Null
+          if ($LASTEXITCODE -eq 0) { throw 'firewall rule left after uninstall' }
+          Get-PnpDevice -Class Display -ErrorAction SilentlyContinue | Format-Table -AutoSize Status, FriendlyName, InstanceId | Out-Host
+          if (Get-PnpDevice -ErrorAction SilentlyContinue | Where-Object { $_.HardwareID -contains 'Root\MttVDD' }) { throw 'virtual display device left after uninstall' }
       - name: Smoke test DXGI display enumeration (--list-displays)
         shell: pwsh
         run: |
@@ -104,10 +140,10 @@ jobs:
             TAG=dev; TITLE="개발 중 버전 (${GITHUB_REF_NAME}, 테스트용)"; PRE="--prerelease"
           fi
           FIRST_LINE="$(printf '%s\n' "$COMMIT_MSG" | head -n 1)"
-          NOTES="$(printf '빌드: %s\n커밋: %s (%s)\n%s\n\nIpadDisplay.exe 를 받아 기존 파일을 덮어쓰세요 (ffmpeg.exe, 설정은 그대로).\n' \
+          NOTES="$(printf '빌드: %s\n커밋: %s (%s)\n%s\n\n처음 설치: IpadDisplaySetup.exe 를 실행하세요 (ffmpeg, 가상 모니터 드라이버, 방화벽 설정 포함).\n이미 설치했다면 IpadDisplaySetup.exe 로 업데이트하거나, 수동 설치는 IpadDisplay.exe 를 덮어쓰세요.\n' \
             "$(date -u '+%Y-%m-%d %H:%M UTC')" "${GITHUB_SHA:0:7}" "$GITHUB_REF_NAME" "$FIRST_LINE")"
           ls -la dist/IpadDisplay.exe scripts
-          FILES=(dist/IpadDisplay.exe scripts/*.ps1)
+          FILES=(dist/IpadDisplaySetup.exe dist/IpadDisplay.exe scripts/*.ps1)
           [ -f settings.png ] && FILES+=(settings.png)
           [ -f pairing.png ] && FILES+=(pairing.png)
           [ -f connect.png ] && FILES+=(connect.png)

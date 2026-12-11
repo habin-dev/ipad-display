@@ -161,7 +161,7 @@ public sealed class HostRuntime : IAsyncDisposable
         {
             var info = await FfmpegInfo.QueryAsync(path, _cts.Token);
             Log.LogInformation("ffmpeg: {Path} — {Version}", info.Path, info.VersionLine);
-            var relevant = new[] { "hevc_nvenc", "hevc_amf", "hevc_qsv", "h264_nvenc", "h264_amf", "h264_qsv", "libx264", "libx265" };
+            var relevant = new[] { "hevc_nvenc", "hevc_amf", "hevc_qsv", "h264_nvenc", "h264_amf", "h264_qsv", "libx264", "libopenh264", "libx265" };
             Log.LogInformation("ffmpeg encoders available: {List}", string.Join(", ", relevant.Where(info.Encoders.Contains)));
             if (Source.RequiredFilter != null && !info.Filters.Contains(Source.RequiredFilter))
             {

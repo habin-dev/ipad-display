@@ -112,6 +112,7 @@ public class FlvReaderTests
     {
         new object[] { "libx264", "-preset ultrafast -tune zerolatency", "avc1." },
         new object[] { "libx265", "-preset ultrafast -tune zerolatency -x265-params log-level=error", "hvc1." },
+        new object[] { "libopenh264", "-rc_mode quality -b:v 4M -maxrate 4M -allow_skip_frames 0", "avc1." }, // bundled LGPL build
     };
 
     /// <summary>Real ffmpeg output through the same reader + resolver the pipeline uses.</summary>
@@ -121,6 +122,7 @@ public class FlvReaderTests
     {
         var ffmpeg = FfmpegInfo.Locate("", Path.GetTempPath());
         if (ffmpeg == null) return; // ffmpeg not installed: nothing to test against
+        if (!(await FfmpegInfo.QueryAsync(ffmpeg, CancellationToken.None)).Encoders.Contains(encoder)) return; // not in this build
         var psi = new ProcessStartInfo(ffmpeg)
         {
             RedirectStandardOutput = true,

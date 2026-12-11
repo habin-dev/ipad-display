@@ -20,6 +20,14 @@ internal static class Program
                                           check that pen (hover only, no click) can be injected
           IpadDisplay.exe --list-displays [--out <file>]
                                           print monitors as the capture sees them (and the one "auto" picks)
+
+        Administrator only (used by the installer; log: %ProgramData%\IpadDisplay\driver.log):
+          IpadDisplay.exe --install-driver [--driver-dir <dir>]
+                                          install/update the virtual display with all iPad resolutions
+          IpadDisplay.exe --uninstall-driver
+                                          remove it again (only if the installer added it)
+          IpadDisplay.exe --add-resolution <W>x<H>
+                                          add one resolution and restart the virtual display
         """;
 
     [STAThread]
@@ -34,6 +42,7 @@ internal static class Program
             Console.WriteLine(Usage);
             return 0;
         }
+        if (DriverCommands.Handles(args)) return DriverCommands.Run(args);
         if (args.Contains("--list-displays")) return ListDisplays(args);
         if (args.Contains("--self-test-input")) return SelfTestInput(args);
         if (Array.IndexOf(args, "--screenshot-settings") is var si and >= 0 && si + 1 < args.Length) return ScreenshotSettings(args[si + 1]);

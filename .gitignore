@@ -425,3 +425,6 @@ FodyWeavers.xsd
 # Official VS Code C# Dev Kit Extension exclusion
 #*.lscache
 dist/
+
+# Fetched by scripts/build-installer.ps1 for older Inno Setup versions
+installer/Korean.isl

@@ -7,4 +7,5 @@ dotnet publish (Join-Path $root 'src\IpadDisplay.Host\IpadDisplay.Host.csproj') 
 if ($LASTEXITCODE -ne 0) { throw "publish failed" }
 Write-Host ""
 Write-Host "Done: $out\IpadDisplay.exe"
-Write-Host "Put ffmpeg.exe next to it (or set FfmpegPath in %LOCALAPPDATA%\IpadDisplay\config.json)."
+Write-Host "Put ffmpeg.exe next to it (or set FfmpegPath in %LOCALAPPDATA%\IpadDisplay\config.json),"
+Write-Host "or build the full installer with .\scripts\build-installer.ps1."

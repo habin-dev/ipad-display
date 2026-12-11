@@ -173,6 +173,13 @@ public sealed class DisplayManager
     /// <summary>Human-readable problem with the resolution match, or null when it matches.</summary>
     public string? ResolutionWarning { get; private set; }
 
+    /// <summary>
+    /// Raised (once per size) when the virtual display has no mode for the iPad's resolution, so the host can
+    /// offer to add it to the driver's settings. Arguments: width, height.
+    /// </summary>
+    public event Action<int, int>? ResolutionMissing;
+    private readonly HashSet<(int, int)> _missingReported = new();
+
     /// <summary>Raised after the display mode was changed (the capture must restart).</summary>
     public event Action<string>? ModeChanged;
 
@@ -266,8 +273,9 @@ public sealed class DisplayManager
             }
             if (mode == null)
             {
-                ResolutionWarning = $"가상 디스플레이({d.ShortName})에 {w}x{h} 모드가 없습니다. vdd_settings.xml에 해상도를 추가하세요.";
+                ResolutionWarning = $"가상 디스플레이({d.ShortName})에 {w}x{h} 모드가 없습니다. 트레이 메뉴의 'iPad 해상도 추가'로 추가하세요.";
                 LogWarningOnce($"Virtual display {d.ShortName} offers no {w}x{h} mode (available: {string.Join(", ", modes.Take(12))}). Add it to vdd_settings.xml.");
+                if (_missingReported.Add((w, h))) ResolutionMissing?.Invoke(w, h);
                 return;
             }
             if (_lastFailedSet is { } f && f.Device == d.DeviceName && f.Mode == mode.Value && DateTime.UtcNow - f.At < RetryFailedModeAfter) return;
