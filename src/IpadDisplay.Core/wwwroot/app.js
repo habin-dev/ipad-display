@@ -23,6 +23,7 @@
   const statusTitle = document.getElementById('status-title');
   const statusDetail = document.getElementById('status-detail');
   const statusCode = document.getElementById('status-code');
+  const statusAction = document.getElementById('status-action');
   const hud = document.getElementById('hud');
 
   // ---------------------------------------------------------------- logging (forwarded to the host log)
@@ -121,6 +122,9 @@
     statusTitle.textContent = title;
     statusDetail.textContent = detail;
     statusCode.textContent = code;
+    statusAction.textContent = '';
+    statusAction.onclick = null;
+    statusEl.classList.remove('guide');
     statusEl.classList.remove('hidden');
     // Keep the last picture visible while reconnecting; only show a small badge over it.
     statusEl.classList.toggle('badge', state.hasPicture);
@@ -944,6 +948,31 @@
       setStatus('H.264/HEVC 디코딩을 사용할 수 없습니다', navigator.userAgent);
       return;
     }
+    // In a Safari tab on the iPad (not the home-screen app): explain "Add to Home Screen" first. The tab and the app
+    // keep separate storage, so connecting here would make the user allow this iPad twice on the PC.
+    let inSafariOk = false;
+    try { inSafariOk = localStorage.getItem('useInSafari') === '1'; } catch { }
+    if (navigator.standalone === false && !inSafariOk) {
+      log('info', 'Safari tab: showing the add-to-home-screen guide');
+      setStatus('홈 화면에 추가하세요',
+        '전체 화면 앱처럼 쓰려면 홈 화면에 추가합니다.\n\n' +
+        '1. 주소창 오른쪽의 공유 버튼(□↑)을 누릅니다\n' +
+        '2. 홈 화면에 추가 → 추가\n' +
+        '3. 홈 화면의 iPad Display 아이콘으로 엽니다\n\n' +
+        '처음 열 때 PC에 뜨는 창에서 허용을 누르세요.');
+      statusEl.classList.add('guide');
+      statusAction.textContent = 'Safari에서 그냥 쓰기';
+      statusAction.onclick = e => {
+        e.preventDefault();
+        try { localStorage.setItem('useInSafari', '1'); } catch { }
+        run();
+      };
+      return;
+    }
+    run();
+  }
+
+  function run() {
     sizeCanvas();
     keepAwake();
     connect('start');

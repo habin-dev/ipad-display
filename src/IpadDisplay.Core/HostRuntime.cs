@@ -111,6 +111,7 @@ public sealed class HostRuntime : IAsyncDisposable
     public Input.PenRouter Pen { get; }
     public EmbeddedAssets Assets { get; }
     public Security.DevicePairing Pairing { get; }
+    public SetupProgress Setup { get; } = new();
     public FfmpegInfo? Ffmpeg { get; private set; }
     public string? FfmpegProblem { get; private set; }
     public DateTime StartedAt { get; } = DateTime.Now;
@@ -132,7 +133,7 @@ public sealed class HostRuntime : IAsyncDisposable
             {
                 try { Displays.OnClientScreen(screen); }
                 catch (Exception ex) { Log.LogWarning(ex, "Resolution fitting failed"); }
-            }), Input, Pen, Pairing);
+            }), Input, Pen, Pairing, Setup);
         _inputWatchdog = new Timer(_ => Input.ReleaseStuck(), null, 5000, 5000);
         if (Displays.Available)
         {
@@ -265,6 +266,7 @@ public sealed class HostRuntime : IAsyncDisposable
             display = Displays.Status(),
             quality = new { preset = Options.QualityPreset, quality = Options.EffectiveQuality, bitrateMbps = Options.EffectiveBitrateMbps, frameRate = Options.FrameRate },
             refreshWarning = RefreshWarning(),
+            setup = new { step = Setup.Latest.Step.ToString(), address = Setup.Latest.Address },
             pairing = new { required = Options.RequireApproval, devices = Pairing.Devices.Count, pending = Pairing.Pending.Count },
             input = new { allowed = Options.AllowInput, available = Input.Available, events = Input.EventCount, pen = Pen.Mode, penSamples = Pen.SampleCount },
             encoderProbes = Selector.Results.Select(r => new { id = r.ProfileId, ok = r.Ok, message = r.Message, at = r.At, ms = (int)r.Took.TotalMilliseconds }),

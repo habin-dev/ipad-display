@@ -3,6 +3,7 @@ using System.Text;
 using IpadDisplay.Core;
 using IpadDisplay.Core.Capture;
 using IpadDisplay.Core.Config;
+using IpadDisplay.Core.Web;
 using Microsoft.Extensions.Logging;
 
 namespace IpadDisplay.Host;
@@ -37,6 +38,7 @@ internal static class Program
         if (args.Contains("--self-test-input")) return SelfTestInput(args);
         if (Array.IndexOf(args, "--screenshot-settings") is var si and >= 0 && si + 1 < args.Length) return ScreenshotSettings(args[si + 1]);
         if (Array.IndexOf(args, "--screenshot-pairing") is var pi and >= 0 && pi + 1 < args.Length) return ScreenshotPairing(args[pi + 1]);
+        if (Array.IndexOf(args, "--screenshot-connect") is var ci and >= 0 && ci + 1 < args.Length) return ScreenshotConnect(args[ci + 1]);
         if (console && !Native.AttachConsole(-1)) Native.AllocConsole();
         if (console)
         {
@@ -159,6 +161,20 @@ internal static class Program
         var pairing = new Core.Security.DevicePairing(Path.Combine(dir, "paired.json"), Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance, () => true);
         var req = pairing.Begin(new string('a', 43), "192.168.0.23", out _)!;
         using var form = new PairingForm(req, _ => { }, _ => { });
+        Render(form, path);
+        return 0;
+    }
+
+    /// <summary>Renders the "Connect an iPad" window (QR code) to a PNG (CI layout check).</summary>
+    private static int ScreenshotConnect(string path)
+    {
+        ApplicationConfiguration.Initialize();
+        var addrs = new[]
+        {
+            new NetworkInfo.LocalAddress(System.Net.IPAddress.Parse("192.168.0.10"), "Wi-Fi", "Wireless80211"),
+            new NetworkInfo.LocalAddress(System.Net.IPAddress.Parse("169.254.10.20"), "이더넷 2", "Ethernet"),
+        };
+        using var form = new ConnectForm(8080, addrs, () => (SetupProgress.Step.SetupPageOpened, "192.168.0.23"), () => 0, () => 0);
         Render(form, path);
         return 0;
     }
