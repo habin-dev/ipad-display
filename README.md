@@ -78,6 +78,7 @@ Windows 호스트 (C# .NET 8 트레이 앱)                                     
 - `C:\Program Files\iPad Display`에 앱과 **ffmpeg**(LGPL 빌드: NVENC/AMF/Quick Sync, GPU가 없으면 OpenH264) 설치
 - **가상 모니터 드라이버**([Virtual Display Driver](https://github.com/VirtualDrivers/Virtual-Display-Driver), MIT, 서명됨) 설치,
   설정 파일(`C:\VirtualDisplayDriver\vdd_settings.xml`)에 iPad 해상도(아래 표)와 60/120Hz를 미리 추가
+  (주사율은 60/120Hz만 남김: 해상도×주사율 조합이 너무 많으면 드라이버가 모니터를 아예 만들지 못함)
   (체크를 끄면 주 모니터 미러링으로만 동작)
 - **방화벽** 허용 규칙(모든 네트워크 프로필, USB-C 유선 직결 포함), 시작 메뉴 바로가기
 - 이미 설치되어 있으면 실행 중인 앱을 닫고 **업데이트** (설정·허용한 iPad는 그대로)

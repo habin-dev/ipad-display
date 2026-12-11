@@ -69,6 +69,12 @@ public static class VddSettings
         </vdd_settings>
         """;
 
+    /// <summary>
+    /// Upper bound for resolutions x global refresh rates. 147 modes made the driver fail to create its
+    /// monitor on a real laptop; 42 worked.
+    /// </summary>
+    public const int MaxModes = 64;
+
     /// <summary>Resolutions listed in the file.</summary>
     public static IReadOnlyList<(int Width, int Height)> Resolutions(string xml)
     {
@@ -88,7 +94,8 @@ public static class VddSettings
 
     /// <summary>
     /// Adds the missing resolutions and global refresh rates. Returns the new file text, or null when nothing
-    /// had to change. <paramref name="added"/> lists what was added (e.g. "2752x2064", "120 Hz").
+    /// had to change. <paramref name="added"/> lists what was added (e.g. "2752x2064", "120 Hz") and the
+    /// global refresh rates removed to stay under <see cref="MaxModes"/> (e.g. "-144 Hz").
     /// </summary>
     public static string? Ensure(string xml, IEnumerable<(int Width, int Height)> resolutions, IEnumerable<int> refreshRates, out List<string> added)
     {
@@ -131,6 +138,21 @@ public static class VddSettings
             Insert(list, e, "        ");
             have.Add((w, h));
             added.Add($"{w}x{h}");
+        }
+
+        // Every resolution is offered at every global rate. Too many modes and Windows' mode buffer overflows:
+        // the driver then logs "Input buffer is too small for target modes" and creates no monitor at all
+        // (seen with 21 sizes x 6 rates = 147 modes). Drop the rates we do not need until it fits.
+        var needed = refreshRates.Where(hz => hz > 0).ToHashSet();
+        if (have.Count * rates.Count > MaxModes)
+        {
+            foreach (var e in global.Elements("g_refresh_rate").Where(e => !needed.Contains(Int(e))).ToList())
+            {
+                if (e.PreviousNode is XText ws && string.IsNullOrWhiteSpace(ws.Value)) ws.Remove();
+                e.Remove();
+                rates.Remove(Int(e));
+                added.Add($"-{Int(e)} Hz");
+            }
         }
 
         if (added.Count == 0) return null;
