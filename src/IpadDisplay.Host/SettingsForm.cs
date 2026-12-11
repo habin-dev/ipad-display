@@ -113,7 +113,9 @@ internal sealed class SettingsForm : Form
         root.Controls.Add(_statusLabel);
 
         var buttons = new FlowLayoutPanel { FlowDirection = FlowDirection.RightToLeft, AutoSize = true, Dock = DockStyle.Fill, Margin = new Padding(0, 8, 0, 0) };
-        var close = new Button { Text = "닫기", AutoSize = true, DialogResult = DialogResult.Cancel };
+        // Shown modeless (Show, not ShowDialog), so DialogResult alone would not close it.
+        var close = new Button { Text = "닫기", AutoSize = true };
+        close.Click += (_, _) => Close();
         var apply = new Button { Text = "적용", AutoSize = true };
         var defaults = new Button { Text = "기본값", AutoSize = true };
         apply.Click += (_, _) => Apply();

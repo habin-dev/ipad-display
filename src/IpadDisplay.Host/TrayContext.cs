@@ -198,7 +198,15 @@ internal sealed class TrayContext : ApplicationContext
         var o = _rt.Options;
         var line = s.State == PipelineState.Streaming
             ? $"현재: {s.CurrentProfile?.Id} · {fps:0} fps · {bps / 1e6:0.0} Mbit/s · iPad {_rt.Hub.ClientCount}대"
-            : $"현재: {(s.State == PipelineState.Idle ? "대기 중 (iPad 앱을 열면 켜집니다)" : s.State.ToString())}";
+            : "현재: " + s.State switch
+            {
+                PipelineState.Idle => "대기 중 (iPad 앱을 열면 켜집니다)",
+                PipelineState.Starting or PipelineState.Probing => "캡처 시작 중",
+                PipelineState.Backoff or PipelineState.Error => "복구 중",
+                PipelineState.CaptureBlocked => "캡처 대기 (잠금 화면 등)",
+                PipelineState.NoFfmpeg => "ffmpeg를 찾을 수 없음",
+                _ => s.State.ToString(),
+            };
         line += $"\n화질 {o.EffectiveQuality} · 상한 {o.EffectiveBitrateMbps} Mbit/s · {o.FrameRate} fps";
         if (_rt.RefreshWarning() is { } rw) line += "\n⚠ " + rw;
         if (_rt.Displays.ResolutionWarning is { } dw) line += "\n⚠ " + dw;
