@@ -75,6 +75,26 @@ public static class VddSettings
     /// </summary>
     public const int MaxModes = 64;
 
+    /// <summary>
+    /// One-line summary for diagnostics: mode count against the driver's limit and the GPU it renders on,
+    /// e.g. "10 resolutions x 2 refresh rates = 20 modes (limit 64), gpu: default".
+    /// </summary>
+    public static string Summary(string xml)
+    {
+        try
+        {
+            var res = Resolutions(xml).Distinct().Count();
+            var rates = GlobalRefreshRates(xml).Distinct().Count();
+            var gpu = XDocument.Parse(xml).Descendants("friendlyname").FirstOrDefault()?.Value.Trim();
+            var modes = res * rates;
+            return $"{res} resolutions x {rates} refresh rates = {modes} modes (limit {MaxModes}{(modes > MaxModes ? ", TOO MANY: the driver creates no monitor" : "")}), gpu: {(string.IsNullOrEmpty(gpu) ? "-" : gpu)}";
+        }
+        catch (Exception ex)
+        {
+            return "unreadable: " + ex.Message;
+        }
+    }
+
     /// <summary>Resolutions listed in the file.</summary>
     public static IReadOnlyList<(int Width, int Height)> Resolutions(string xml)
     {

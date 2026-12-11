@@ -35,6 +35,69 @@ internal static class VirtualDisplayDriver
 
     public static string SettingsFile() => Path.Combine(SettingsDirectory(), VddSettings.FileName);
 
+    /// <summary>Driver state and settings for the diagnostics zip (works without administrator rights).</summary>
+    public static string Describe()
+    {
+        var sb = new System.Text.StringBuilder();
+        try
+        {
+            var devices = FindDevices().Count;
+            bool ours;
+            using (var k = Registry.LocalMachine.OpenSubKey(OurKey))
+                ours = k?.GetValue("DriverInstalledByUs") is int v && v == 1;
+            sb.AppendLine($"devices: {devices}{(ours ? " (installed by iPad Display)" : "")}");
+        }
+        catch (Exception ex) { sb.AppendLine("devices: ? " + ex.Message); }
+        var file = SettingsFile();
+        sb.AppendLine("settings: " + file);
+        try { sb.AppendLine("modes: " + (File.Exists(file) ? VddSettings.Summary(File.ReadAllText(file)) : "(no file)")); }
+        catch (Exception ex) { sb.AppendLine("modes: ? " + ex.Message); }
+        return sb.ToString().TrimEnd();
+    }
+
+    /// <summary>Settings file and the newest driver logs (the driver writes them next to its settings when logging is on).</summary>
+    public static IEnumerable<(string Name, string Path)> DiagnosticFiles()
+    {
+        var dir = SettingsDirectory();
+        yield return ("vdd/" + VddSettings.FileName, Path.Combine(dir, VddSettings.FileName));
+        List<FileInfo> recent;
+        try
+        {
+            recent = Directory.Exists(dir)
+                ? new DirectoryInfo(dir).EnumerateFiles("*", SearchOption.AllDirectories)
+                    .Where(f => f.Extension is ".log" or ".txt" && f.Name != "created-by-ipad-display.txt")
+                    .OrderByDescending(f => f.LastWriteTime).Take(3).ToList()
+                : new List<FileInfo>();
+        }
+        catch { recent = new List<FileInfo>(); }
+        foreach (var f in recent) yield return ("vdd/logs/" + f.Name, f.FullName);
+        var ours = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "IpadDisplay", "driver.log");
+        yield return ("vdd/driver-install.log", ours);
+    }
+
+    /// <summary>Every display adapter Windows knows (also GPUs without a monitor, e.g. the NVIDIA chip of a laptop).</summary>
+    public static string GraphicsAdapters()
+    {
+        var sb = new System.Text.StringBuilder();
+        try
+        {
+            using var cls = Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Control\Class\{" + DisplayClass + "}");
+            foreach (var name in cls?.GetSubKeyNames() ?? Array.Empty<string>())
+            {
+                if (name.Length != 4 || !name.All(char.IsDigit)) continue;
+                try
+                {
+                    using var k = cls!.OpenSubKey(name);
+                    if (k == null) continue;
+                    sb.AppendLine($"{k.GetValue("DriverDesc")} | driver {k.GetValue("DriverVersion")} ({k.GetValue("DriverDate")}) | {k.GetValue("MatchingDeviceId")}");
+                }
+                catch { }
+            }
+        }
+        catch (Exception ex) { sb.AppendLine("? " + ex.Message); }
+        return sb.Length == 0 ? "-" : sb.ToString().TrimEnd();
+    }
+
     /// <summary>True when a Root\MttVDD device exists (installed by us or by the user).</summary>
     public static bool IsInstalled() => FindDevices().Count > 0;
 

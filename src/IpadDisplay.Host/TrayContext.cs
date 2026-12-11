@@ -323,9 +323,12 @@ internal sealed class TrayContext : ApplicationContext
                 ["capture target"] = $"{_rt.Displays.LastChoice?.Display?.Describe() ?? "-"} ({_rt.Displays.LastChoice?.Reason})",
                 ["resolution"] = _rt.Displays.ResolutionWarning ?? "ok",
                 ["windows"] = $"{Environment.OSVersion.VersionString}",
+                ["graphics adapters"] = VirtualDisplayDriver.GraphicsAdapters(),
+                ["virtual display driver"] = VirtualDisplayDriver.Describe(),
             };
+            var files = VirtualDisplayDriver.DiagnosticFiles().GroupBy(f => f.Name).ToDictionary(g => g.Key, g => g.First().Path);
             var desktop = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
-            var zip = DiagnosticsBundle.Create(_rt, string.IsNullOrEmpty(desktop) ? _rt.Paths.DataDir : desktop, extra);
+            var zip = DiagnosticsBundle.Create(_rt, string.IsNullOrEmpty(desktop) ? _rt.Paths.DataDir : desktop, extra, files);
             _log.LogInformation("Diagnostics saved to {Zip}", zip);
             Process.Start("explorer.exe", $"/select,\"{zip}\"");
         }

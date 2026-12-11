@@ -117,4 +117,19 @@ public class InstallerTests
         // Few sizes: the user's other rates stay.
         Assert.Null(VddSettings.Ensure(shipped, new[] { (1920, 1080) }, VddSettings.RefreshRates, out _));
     }
+
+    [Fact]
+    public void SummaryCountsModesAndWarnsAboveTheLimit()
+    {
+        Assert.Equal("2 resolutions x 3 refresh rates = 6 modes (limit 64), gpu: -", VddSettings.Summary(Shipped));
+
+        var many = string.Concat(Enumerable.Range(1, 30).Select(i => $"<resolution><width>{1000 + i}</width><height>800</height></resolution>"));
+        var xml = $"<vdd_settings><gpu><friendlyname>Intel(R) Iris(R) Xe Graphics</friendlyname></gpu><global><g_refresh_rate>60</g_refresh_rate><g_refresh_rate>120</g_refresh_rate><g_refresh_rate>144</g_refresh_rate></global><resolutions>{many}</resolutions></vdd_settings>";
+        var summary = VddSettings.Summary(xml);
+        Assert.Contains("= 90 modes", summary);
+        Assert.Contains("TOO MANY", summary);
+        Assert.EndsWith("gpu: Intel(R) Iris(R) Xe Graphics", summary);
+
+        Assert.StartsWith("unreadable", VddSettings.Summary("<broken"));
+    }
 }

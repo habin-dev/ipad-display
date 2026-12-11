@@ -9,7 +9,7 @@
 - 처음 연결하는 iPad는 PC에서 허용해야 화면을 볼 수 있습니다
 
 > 개발 중인 초기 버전(0.x)입니다. Windows 11 + NVIDIA/Intel 그래픽 + iPad Pro(M4)에서 확인했고,
-> AMD 그래픽 등 다른 환경은 아직 확인 중입니다. 문제가 있으면 [이슈](https://github.com/habin-dev/ipad-display/issues)로 알려 주세요.
+> AMD 그래픽 등 다른 환경은 아직 확인 중입니다. 문제가 있거나 잘 되는 환경이 있으면 [호환성 보고](https://github.com/habin-dev/ipad-display/issues/new?template=compatibility.yml)로 알려 주세요.
 
 ## 준비물
 

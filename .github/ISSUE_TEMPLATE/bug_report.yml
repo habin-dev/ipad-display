@@ -1,0 +1,30 @@
+name: 문제 신고 / Bug report
+description: 안 되거나 이상하게 동작하는 것을 알려 주세요. Something does not work.
+labels: ["bug"]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: 무슨 일이 있었나요? / What happened?
+      description: 무엇을 했고, 무엇을 기대했고, 실제로 어떻게 됐는지
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: iPad Display 버전 / Version
+      placeholder: "0.1.0"
+    validations:
+      required: true
+  - type: input
+    id: setup
+    attributes:
+      label: Windows, 그래픽 카드, iPad 모델 / Windows, graphics, iPad model
+      placeholder: "Windows 11 24H2, NVIDIA RTX 4070, iPad Air (M2)"
+    validations:
+      required: true
+  - type: textarea
+    id: diag
+    attributes:
+      label: 진단 정보 / Diagnostics
+      description: 트레이 메뉴 › 진단 정보 저장 으로 만든 zip을 끌어다 놓아 주세요 (PC 이름과 네트워크 주소 포함, 인증서 개인 키는 없음).

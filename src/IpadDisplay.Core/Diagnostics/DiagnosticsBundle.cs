@@ -12,7 +12,12 @@ namespace IpadDisplay.Core.Diagnostics;
 /// </summary>
 public static class DiagnosticsBundle
 {
-    public static string Create(HostRuntime rt, string outputDir, IDictionary<string, string>? extra = null)
+    public const int MaxExtraFileBytes = 1024 * 1024;
+
+    /// <param name="files">Extra files to copy into the zip: entry name -> path. Missing files are skipped and
+    /// big ones are cut to their last <see cref="MaxExtraFileBytes"/> bytes (logs grow at the end).</param>
+    public static string Create(HostRuntime rt, string outputDir, IDictionary<string, string>? extra = null,
+        IDictionary<string, string>? files = null)
     {
         Directory.CreateDirectory(outputDir);
         var zipPath = Path.Combine(outputDir, $"ipad-display-diag-{DateTime.Now:yyyyMMdd-HHmmss}.zip");
@@ -57,6 +62,25 @@ public static class DiagnosticsBundle
             }
         }
         AddText(zip, "system.txt", sb.ToString());
+
+        if (files != null)
+        {
+            foreach (var (name, path) in files)
+            {
+                try
+                {
+                    if (!File.Exists(path)) continue;
+                    using var src = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                    if (src.Length > MaxExtraFileBytes) src.Seek(-MaxExtraFileBytes, SeekOrigin.End);
+                    using var dst = zip.CreateEntry(name, CompressionLevel.Optimal).Open();
+                    src.CopyTo(dst);
+                }
+                catch (Exception ex)
+                {
+                    AddText(zip, name + ".error.txt", ex.Message);
+                }
+            }
+        }
         return zipPath;
     }
 

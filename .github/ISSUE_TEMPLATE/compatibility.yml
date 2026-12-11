@@ -1,0 +1,79 @@
+name: 호환성 보고 / Compatibility report
+description: 내 PC·iPad에서 잘 되는지(또는 안 되는지) 알려 주세요. Tell us whether it works on your hardware.
+title: "[호환성] "
+labels: ["compatibility"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        잘 되는 환경을 알려 주시는 것도 큰 도움이 됩니다. 특히 **AMD 그래픽**과 **그래픽이 두 개인 노트북**은 아직 확인이 부족합니다.
+        Reports of setups that *work* help too, especially AMD graphics and laptops with two GPUs.
+  - type: dropdown
+    id: result
+    attributes:
+      label: 결과 / Result
+      options:
+        - 잘 됨 / Works
+        - 일부 문제 있음 / Works with problems
+        - 안 됨 / Does not work
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: iPad Display 버전 / Version
+      description: 트레이 메뉴 › iPad Display 정보
+      placeholder: "0.1.0"
+    validations:
+      required: true
+  - type: input
+    id: windows
+    attributes:
+      label: Windows
+      placeholder: "Windows 11 24H2"
+    validations:
+      required: true
+  - type: input
+    id: gpu
+    attributes:
+      label: 그래픽 카드 / Graphics
+      description: 장치 관리자 › 디스플레이 어댑터에 보이는 것 모두 (노트북이면 내장 + 외장)
+      placeholder: "Intel Iris Xe + NVIDIA GeForce MX450"
+    validations:
+      required: true
+  - type: input
+    id: ipad
+    attributes:
+      label: iPad 모델과 iPadOS / iPad model and iPadOS
+      placeholder: "iPad Pro 13 (M4), iPadOS 26.1"
+    validations:
+      required: true
+  - type: dropdown
+    id: connection
+    attributes:
+      label: 연결 방식 / Connection
+      options:
+        - Wi-Fi
+        - USB-C 유선 / USB-C cable
+        - 기타 / Other
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: 확인한 기능 / What works
+      options:
+        - label: 화면 확장(보조 모니터) / Extended display
+        - label: iPad 해상도·방향 자동 맞춤 / Automatic resolution and orientation
+        - label: 터치로 조작 / Touch input
+        - label: 애플 펜슬 (필압) / Apple Pencil (pressure)
+        - label: 120Hz
+  - type: textarea
+    id: details
+    attributes:
+      label: 문제나 메모 / Problems or notes
+      description: 사용한 인코더(설정 창 상태 줄), 지연, 화질 등
+  - type: markdown
+    attributes:
+      value: |
+        문제가 있다면 트레이 메뉴 › **진단 정보 저장**으로 만든 zip을 이 칸 아래에 끌어다 놓아 주세요
+        (로그, 설정, 그래픽·가상 모니터 정보가 들어 있고 인증서 개인 키는 들어 있지 않습니다. PC 이름과 네트워크 주소가 들어 있으니 확인 후 올려 주세요).
+        If something is wrong, please attach the zip from tray menu › Save diagnostics (it contains your PC name and local network addresses).
