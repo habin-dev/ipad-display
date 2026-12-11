@@ -1,6 +1,7 @@
 # Builds dist\IpadDisplaySetup.exe: the app + LGPL ffmpeg + the Virtual Display Driver + license files.
 # Usage (PowerShell, repo root; needs the .NET 8 SDK and Inno Setup 6):
-#   .\scripts\build-installer.ps1 [-Version 0.3.0] [-SkipPublish]
+#   .\scripts\build-installer.ps1 [-Version 0.1.0] [-SkipPublish]
+# Without -SkipPublish the app is published with the same version (shown in the tray and the logs).
 param(
     [string]$Version = '0.0.0',
     [switch]$SkipPublish
@@ -45,7 +46,7 @@ New-Item -ItemType Directory -Force -Path $stage, "$stage\driver", "$stage\licen
 
 # 1. The app.
 if (-not $SkipPublish) {
-    dotnet publish (Join-Path $root 'src\IpadDisplay.Host\IpadDisplay.Host.csproj') -c Release -r win-x64 -o $dist
+    dotnet publish (Join-Path $root 'src\IpadDisplay.Host\IpadDisplay.Host.csproj') -c Release -r win-x64 -o $dist "-p:Version=$Version"
     if ($LASTEXITCODE -ne 0) { throw 'dotnet publish failed' }
 }
 Copy-Item (Join-Path $dist 'IpadDisplay.exe') $stage
@@ -89,6 +90,7 @@ foreach ($f in 'MttVDD.inf', 'MttVDD.cat', 'MttVDD.dll', 'vdd_settings.xml') {
 
 # 4. Licenses and notices.
 Copy-Item (Join-Path $root 'installer\licenses\*') "$stage\licenses"
+Copy-Item (Join-Path $root 'LICENSE') "$stage\licenses\IpadDisplay-LICENSE.txt"
 $notices = Get-Content (Join-Path $root 'installer\THIRD-PARTY-NOTICES.txt') -Raw
 $notices += "`r`nBundled versions: $ffVersion; Virtual Display Driver $vddVersion`r`n"
 Set-Content "$stage\licenses\THIRD-PARTY-NOTICES.txt" $notices -Encoding utf8
@@ -101,7 +103,8 @@ if (-not $iscc) { $iscc = (Get-Command iscc.exe -ErrorAction SilentlyContinue).S
 if (-not $iscc) { throw 'Inno Setup 6 (ISCC.exe) not found: install it from https://jrsoftware.org/isdl.php or "choco install innosetup"' }
 $korean = Join-Path (Split-Path $iscc) 'Languages\Korean.isl'
 if (-not (Test-Path $korean)) { throw "Inno Setup 6.3 or newer is needed (it includes Korean): $iscc" }
-& $iscc "/DAppVersion=$Version" "/DStage=$stage" "/DOutputDir=$dist" (Join-Path $root 'installer\IpadDisplay.iss')
+$numeric = ($Version -split '[-+]')[0]
+& $iscc "/DAppVersion=$Version" "/DNumericVersion=$numeric" "/DStage=$stage" "/DOutputDir=$dist" (Join-Path $root 'installer\IpadDisplay.iss')
 if ($LASTEXITCODE -ne 0) { throw 'ISCC failed' }
 Write-Host ""
 Write-Host "Done: $dist\IpadDisplaySetup.exe"

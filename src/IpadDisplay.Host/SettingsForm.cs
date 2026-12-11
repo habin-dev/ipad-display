@@ -39,6 +39,7 @@ internal sealed class SettingsForm : Form
     private readonly CheckBox _input = Check("iPad 터치로 PC 조작");
     private readonly CheckBox _pen = Check("애플 펜슬을 펜으로 (필압·기울기)");
     private readonly CheckBox _startup = Check("Windows 시작 시 자동 실행");
+    private readonly CheckBox _updates = Check("새 버전이 나오면 알림 (하루 한 번 GitHub 확인)");
     private readonly Label _statusLabel = new() { AutoSize = true, ForeColor = SystemColors.GrayText, Margin = new Padding(3, 8, 3, 3) };
     private readonly System.Windows.Forms.Timer _timer = new() { Interval = 1000 };
 
@@ -109,7 +110,7 @@ internal sealed class SettingsForm : Form
             root.Controls.Add(Group("허용한 iPad", Full(hint), Full(_deviceList), Full(_revokeButton)));
             LoadDevices();
         }
-        root.Controls.Add(Group("시작", Full(_startup)));
+        root.Controls.Add(Group("시작", Full(_startup), Full(_updates)));
         root.Controls.Add(_statusLabel);
 
         var buttons = new FlowLayoutPanel { FlowDirection = FlowDirection.RightToLeft, AutoSize = true, Dock = DockStyle.Fill, Margin = new Padding(0, 8, 0, 0) };
@@ -162,6 +163,7 @@ internal sealed class SettingsForm : Form
         _input.Checked = o.AllowInput;
         _pen.Checked = o.PenMode == "pen";
         _startup.Checked = o.StartWithWindows;
+        _updates.Checked = o.CheckForUpdates;
         SyncPresetFields();
     }
 
@@ -199,6 +201,7 @@ internal sealed class SettingsForm : Form
         o.AllowInput = _input.Checked;
         o.PenMode = _pen.Checked ? "pen" : "mouse";
         o.StartWithWindows = _startup.Checked;
+        o.CheckForUpdates = _updates.Checked;
         o.Normalize();
 
         var after = (o.EffectiveQuality, o.EffectiveBitrateMbps, o.FrameRate, o.Codec, o.Display);

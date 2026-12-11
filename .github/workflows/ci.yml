@@ -64,14 +64,30 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '8.0.x'
+      - name: Version
+        shell: bash
+        run: |
+          set -euo pipefail
+          BASE="$(sed -n 's:.*<Version>\(.*\)</Version>.*:\1:p' Directory.Build.props | head -n 1)"
+          if [ "$GITHUB_REF_TYPE" = "tag" ] && [[ "$GITHUB_REF_NAME" == v* ]]; then
+            VERSION="${GITHUB_REF_NAME#v}"
+            if [ "$VERSION" != "$BASE" ]; then
+              echo "::error::tag $GITHUB_REF_NAME does not match <Version>$BASE</Version> in Directory.Build.props"
+              exit 1
+            fi
+          else
+            VERSION="$BASE-dev.$GITHUB_RUN_NUMBER"
+          fi
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          echo "version: $VERSION"
       - name: Publish self-contained exe
-        run: dotnet publish src/IpadDisplay.Host/IpadDisplay.Host.csproj -c Release -r win-x64 -o dist
+        run: dotnet publish src/IpadDisplay.Host/IpadDisplay.Host.csproj -c Release -r win-x64 -o dist "-p:Version=${{ env.VERSION }}"
       - name: Build the installer (app + LGPL ffmpeg + virtual display driver)
         shell: pwsh
         run: |
           # Korean is built into Inno Setup 6.3+; the runner image may have an older one.
           choco upgrade innosetup -y --no-progress
-          .\scripts\build-installer.ps1 -Version "0.3.${{ github.run_number }}" -SkipPublish
+          .\scripts\build-installer.ps1 -Version "${{ env.VERSION }}" -SkipPublish
           Get-Item dist\IpadDisplaySetup.exe | Format-List Name, Length
       - name: Install, check and uninstall silently
         shell: pwsh
@@ -125,7 +141,7 @@ jobs:
           if ($p.ExitCode -ne 0 -or -not (Test-Path pairing.png)) { throw "--screenshot-pairing failed ($($p.ExitCode))" }
           $p = Start-Process -FilePath dist\IpadDisplay.exe -ArgumentList '--screenshot-connect','connect.png' -Wait -PassThru
           if ($p.ExitCode -ne 0 -or -not (Test-Path connect.png)) { throw "--screenshot-connect failed ($($p.ExitCode))" }
-      - name: Publish to rolling release
+      - name: Publish release
         if: github.event_name == 'push'
         shell: bash
         env:
@@ -134,15 +150,38 @@ jobs:
           COMMIT_MSG: ${{ github.event.head_commit.message }}
         run: |
           set -euo pipefail
+          ls -la dist/IpadDisplaySetup.exe dist/IpadDisplay.exe
+
+          if [ "$GITHUB_REF_TYPE" = "tag" ]; then
+            # Versioned release: what users download (releases/latest) and what the update check offers.
+            TAG="$GITHUB_REF_NAME"
+            SECTION="$(awk -v v="## [$VERSION]" 'index($0, v) == 1 {on=1; next} /^## \[/ {if (on) exit} on' CHANGELOG.md)"
+            NOTES="$(printf '%s\n\n### 설치\n**IpadDisplaySetup.exe** 를 받아 실행하세요 (ffmpeg, 가상 모니터 드라이버, 방화벽 설정 포함).\n이미 설치했다면 같은 파일로 업데이트됩니다 (설정과 허용한 iPad는 그대로).\n\n`IpadDisplay.exe` 는 수동 설치용 앱 단독 파일입니다.\n' "$SECTION")"
+            FILES=(dist/IpadDisplaySetup.exe dist/IpadDisplay.exe)
+            if gh release view "$TAG" --repo "$REPO" >/dev/null 2>&1; then
+              gh release upload "$TAG" "${FILES[@]}" --repo "$REPO" --clobber
+              gh release edit "$TAG" --repo "$REPO" --title "iPad Display $VERSION" --notes "$NOTES" --latest
+            else
+              gh release create "$TAG" "${FILES[@]}" --repo "$REPO" --verify-tag \
+                --title "iPad Display $VERSION" --notes "$NOTES" --latest
+            fi
+            gh release view "$TAG" --repo "$REPO" --json assets --jq '.assets[].name'
+            exit 0
+          fi
+
+          # Rolling test builds (prereleases, never "latest"): main -> main-build, other branches -> dev.
           if [ "$GITHUB_REF_NAME" = "main" ]; then
-            TAG=latest; TITLE="최신 버전 (main)"; PRE=""
+            TAG=main-build; TITLE="main 최신 빌드 ($VERSION, 테스트용)"
+            # The old rolling "latest" release would shadow versioned releases at releases/latest: remove it once.
+            if gh release view latest --repo "$REPO" >/dev/null 2>&1; then
+              gh release delete latest --repo "$REPO" --cleanup-tag --yes || echo "::warning::could not remove the old 'latest' build"
+            fi
           else
-            TAG=dev; TITLE="개발 중 버전 (${GITHUB_REF_NAME}, 테스트용)"; PRE="--prerelease"
+            TAG=dev; TITLE="개발 중 버전 ($GITHUB_REF_NAME, $VERSION, 테스트용)"
           fi
           FIRST_LINE="$(printf '%s\n' "$COMMIT_MSG" | head -n 1)"
-          NOTES="$(printf '빌드: %s\n커밋: %s (%s)\n%s\n\n처음 설치: IpadDisplaySetup.exe 를 실행하세요 (ffmpeg, 가상 모니터 드라이버, 방화벽 설정 포함).\n이미 설치했다면 IpadDisplaySetup.exe 로 업데이트하거나, 수동 설치는 IpadDisplay.exe 를 덮어쓰세요.\n' \
-            "$(date -u '+%Y-%m-%d %H:%M UTC')" "${GITHUB_SHA:0:7}" "$GITHUB_REF_NAME" "$FIRST_LINE")"
-          ls -la dist/IpadDisplay.exe scripts
+          NOTES="$(printf '테스트용 빌드입니다. 일반 사용은 Releases의 최신 버전(vX.Y.Z)을 받으세요.\n\n버전: %s\n빌드: %s\n커밋: %s (%s)\n%s\n' \
+            "$VERSION" "$(date -u '+%Y-%m-%d %H:%M UTC')" "${GITHUB_SHA:0:7}" "$GITHUB_REF_NAME" "$FIRST_LINE")"
           FILES=(dist/IpadDisplaySetup.exe dist/IpadDisplay.exe scripts/*.ps1)
           [ -f settings.png ] && FILES+=(settings.png)
           [ -f pairing.png ] && FILES+=(pairing.png)
@@ -154,9 +193,9 @@ jobs:
               || gh api -X POST "repos/$REPO/git/refs" -f ref="refs/tags/$TAG" -f sha="$GITHUB_SHA" >/dev/null \
               || echo "::warning::could not move tag $TAG (assets are still updated)"
             gh release upload "$TAG" "${FILES[@]}" --repo "$REPO" --clobber
-            gh release edit "$TAG" --repo "$REPO" --title "$TITLE" --notes "$NOTES" $PRE
+            gh release edit "$TAG" --repo "$REPO" --title "$TITLE" --notes "$NOTES" --prerelease --latest=false
           else
             gh release create "$TAG" "${FILES[@]}" --repo "$REPO" --target "$GITHUB_REF_NAME" \
-              --title "$TITLE" --notes "$NOTES" $PRE
+              --title "$TITLE" --notes "$NOTES" --prerelease --latest=false
           fi
           gh release view "$TAG" --repo "$REPO" --json assets --jq '.assets[].name'

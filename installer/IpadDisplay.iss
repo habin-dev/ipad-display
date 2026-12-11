@@ -6,6 +6,9 @@
 #ifndef AppVersion
   #define AppVersion "0.0.0"
 #endif
+#ifndef NumericVersion
+  #define NumericVersion "0.0.0"
+#endif
 #ifndef Stage
   #define Stage "..\dist\installer"
 #endif
@@ -19,6 +22,7 @@ AppName=iPad Display
 AppVersion={#AppVersion}
 AppVerName=iPad Display {#AppVersion}
 AppPublisher=iPad Display contributors
+AppCopyright=Copyright (c) 2026 habin-dev and iPad Display contributors (MIT)
 AppPublisherURL=https://github.com/habin-dev/ipad-display
 AppSupportURL=https://github.com/habin-dev/ipad-display/issues
 DefaultDirName={autopf}\iPad Display
@@ -35,7 +39,7 @@ SolidCompression=yes
 WizardStyle=modern
 UninstallDisplayIcon={app}\IpadDisplay.exe
 UninstallDisplayName=iPad Display
-VersionInfoVersion={#AppVersion}
+VersionInfoVersion={#NumericVersion}
 SetupLogging=yes
 ShowLanguageDialog=no
 LanguageDetectionMethod=uilanguage

@@ -1,6 +1,9 @@
 iPad Display - third-party software
 ====================================
 
+iPad Display itself is MIT-licensed (file IpadDisplay-LICENSE.txt,
+source: https://github.com/habin-dev/ipad-display).
+
 The installer ships these programs unmodified, next to iPad Display. Their full license texts are in this
 folder.
 
