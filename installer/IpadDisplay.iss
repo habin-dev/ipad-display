@@ -45,8 +45,9 @@ ShowLanguageDialog=no
 LanguageDetectionMethod=uilanguage
 
 [Languages]
-Name: "ko"; MessagesFile: "compiler:Languages\Korean.isl"
-Name: "en"; MessagesFile: "compiler:Default.isl"
+; InfoBeforeFile: privacy policy and the list of system changes, shown before anything is installed.
+Name: "ko"; MessagesFile: "compiler:Languages\Korean.isl"; InfoBeforeFile: "PRIVACY-ko.txt"
+Name: "en"; MessagesFile: "compiler:Default.isl"; InfoBeforeFile: "PRIVACY-en.txt"
 
 [CustomMessages]
 ko.TaskVdd=가상 모니터 드라이버 설치 (iPad를 화면 확장용 모니터로 사용, 권장)
@@ -60,8 +61,14 @@ en.DriverFailed=The virtual display driver could not be installed (code %1).%n%n
 ko.DeleteData=설정, 인증서, 허용한 iPad 목록도 삭제할까요?%n%n(다시 설치할 때 iPad 설정을 처음부터 다시 해야 합니다.)
 en.DeleteData=Also delete the settings, certificates and the list of allowed iPads?%n%n(After a reinstall the iPad has to be set up again.)
 
+ko.TaskUpdates=새 버전 자동 확인 (하루 한 번 GitHub에 문의, 자세한 내용은 앞의 개인정보 안내)
+en.TaskUpdates=Check for new versions automatically (asks GitHub once a day, see the privacy notice before)
+ko.TaskUpdatesGroup=인터넷 통신:
+en.TaskUpdatesGroup=Internet access:
+
 [Tasks]
 Name: "vdd"; Description: "{cm:TaskVdd}"; GroupDescription: "{cm:TaskVddGroup}"
+Name: "updatecheck"; Description: "{cm:TaskUpdates}"; GroupDescription: "{cm:TaskUpdatesGroup}"
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
 
 [Files]
@@ -75,6 +82,10 @@ Name: "{autoprograms}\iPad Display"; Filename: "{app}\IpadDisplay.exe"
 Name: "{autodesktop}\iPad Display"; Filename: "{app}\IpadDisplay.exe"; Tasks: desktopicon
 
 [Registry]
+; The app copies this choice into each user's settings once per install run (stamp changes every run).
+Root: HKLM; Subkey: "SOFTWARE\IpadDisplay"; ValueType: dword; ValueName: "CheckForUpdates"; ValueData: 1; Tasks: updatecheck; Flags: uninsdeletevalue uninsdeletekeyifempty
+Root: HKLM; Subkey: "SOFTWARE\IpadDisplay"; ValueType: dword; ValueName: "CheckForUpdates"; ValueData: 0; Tasks: not updatecheck; Flags: uninsdeletevalue uninsdeletekeyifempty
+Root: HKLM; Subkey: "SOFTWARE\IpadDisplay"; ValueType: string; ValueName: "CheckForUpdatesSetAt"; ValueData: "{code:InstallStamp}"; Flags: uninsdeletevalue uninsdeletekeyifempty
 ; "Start with Windows" is written by the app itself (settings window); only make sure it goes away.
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: none; ValueName: "IpadDisplay"; Flags: uninsdeletevalue dontcreatekey
 
@@ -95,6 +106,14 @@ Type: filesandordirs; Name: "{commonappdata}\IpadDisplay"
 [Code]
 var
   DriverNeedsRestart: Boolean;
+  Stamp: String;
+
+function InstallStamp(Param: String): String;
+begin
+  if Stamp = '' then
+    Stamp := GetDateTimeString('yyyymmddhhnnss', #0, #0);
+  Result := Stamp;
+end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
